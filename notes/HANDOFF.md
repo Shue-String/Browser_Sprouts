@@ -19,10 +19,10 @@ instead of Claude re-deriving it from memory files or grep each time.
 - Dead-region elimination (shrink+pop) is in `src/model/deadRegions.ts`. Main containment fix
   (regions embedded inside a living component) shipped 2026-09-12. See memory
   `project_dead_region_elimination.md` for current status and open bugs.
-- Dead-face collapse ANIMATIONS for `triangleDeadStep`/`parallelDeadStep` use deflate-in-place
+- Dead-face collapse ANIMATIONS for `triangleDeadStep`/`parallelDeadStep`/`tripleParallelDeadStep`/`bigonTipStep` (2026-12-03) use deflate-in-place
   (`src/model/faceDeflate.ts`, a Floater mean-value mesh embedding — injective, so no crossings for any
   face shape or size, including a dead face that covers most of the sphere). Other collapse animators
-  (louse, quad, enclosed-triangle, bigon-tip, triple-parallel) are unaudited and could be
+  (louse, quad, enclosed-triangle) are unaudited and could be
   ported onto the same `startDeflate`/`deflateTo` helpers. See memory `project_collapse_animation_crossings.md`.
   Self-connected-dead (2026-10-13) instead rides its frozen S–T edge, dragging the shrinking loop(s) — 0 crossing
   frames over 38 sweep collapses, 2 seeds (old slerp, seed 7: 2 of 17 crossed, up to 34 frames).

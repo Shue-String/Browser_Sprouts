@@ -325,7 +325,8 @@ function attractPoint(p: SpherePoint, target: SpherePoint, step: number): Sphere
 
 /**
  * Returns true if moving a vertex from `before` to `after` would cross any
- * segment of any non-incident edge.
+ * segment of any non-incident edge, or would pivot one of its own edges' end
+ * segments across something (see incidentSegmentsNewlyCross).
  */
 function wouldCrossAnyEdge(
   before: SpherePoint,
@@ -337,6 +338,36 @@ function wouldCrossAnyEdge(
     if (e.v1 === vid || e.v2 === vid) continue;
     for (let i = 0; i < e.points.length - 1; i++) {
       if (arcsCross(before, after, e.points[i], e.points[i + 1])) return true;
+    }
+  }
+  return incidentSegmentsNewlyCross(before, after, vid, edges);
+}
+
+/**
+ * True if, with vertex `vid` moved from `before` to `after`, the end segment of one of its own
+ * edges (which pivots with the vertex once anchorEdgeEnds runs) properly crosses a segment it
+ * didn't cross at `before`. The vertex's path alone can't see this: two of its edges leaving it
+ * almost in line (a freshly drawn move hugging an old edge) flip across each other on a tiny move.
+ * Every end at `vid` is read at the position being tested, so segments meeting there only touch.
+ */
+function incidentSegmentsNewlyCross(before: SpherePoint, after: SpherePoint, vid: number, edges: Edge[]): boolean {
+  const ends: { e: Edge; k: number }[] = []; // segment k of e (points k, k+1) has an end at vid
+  for (const e of edges) {
+    const n = e.points.length;
+    if (n < 2) continue;
+    if (e.v1 === vid) ends.push({ e, k: 0 });
+    if (e.v2 === vid && !(e.v1 === vid && n === 2)) ends.push({ e, k: n - 2 });
+  }
+  if (ends.length === 0) return false;
+  const at = (e: Edge, i: number, p: SpherePoint): SpherePoint =>
+    (i === 0 && e.v1 === vid) || (i === e.points.length - 1 && e.v2 === vid) ? p : e.points[i];
+  for (const { e, k } of ends) {
+    for (const o of edges) {
+      for (let j = 0; j + 1 < o.points.length; j++) {
+        if (o === e && Math.abs(j - k) <= 1) continue;
+        if (!arcsProperlyCross(at(e, k, after), at(e, k + 1, after), at(o, j, after), at(o, j + 1, after))) continue;
+        if (!arcsProperlyCross(at(e, k, before), at(e, k + 1, before), at(o, j, before), at(o, j + 1, before))) return true;
+      }
     }
   }
   return false;

@@ -29,7 +29,7 @@ import { normalize, slerp, arcsCross, sphereAngle, sphereCentroid, polylineLengt
 import { UnionFind } from '../math/unionFind';
 import { recomputeRegions, regionContainsPointNearest, entryIsForward } from './moves';
 import { cloneState, addEdge, deleteVertices, anchorEdge, pointsFrom, syncPseudoVertices } from './gameState';
-import { canonicalEncoding } from './encoding';
+import { encodePositionDecompressed } from './encoding';
 import { distanceToArc } from './smoothGeometry';
 import { canonSync, canonReady } from '../engine/stalks';
 import { smallCircleSelfLoop } from './strokeSynthesis';
@@ -80,6 +80,27 @@ function externalEdges(state: GameState, vid: VertexId, exclude: ReadonlySet<Edg
     else if (e.v2 === vid) out.push({ eid: e.id, nbr: e.v1 });
   }
   return out;
+}
+
+/** A collapse's external edges rebuilt onto the vertices that survive it: `merge` maps each vertex the
+ * collapse merges to the vertex it becomes and that vertex's position, and each end on a merged vertex
+ * is moved there. An edge whose BOTH ends merge (a second edge between two of the shape's own vertices,
+ * e.g. the outer side of a bigon hanging off a quad side) becomes a self-loop on, or an edge between,
+ * the survivors; it is listed once even when several of `eids` name it. An edge with one merged end
+ * starts at it. Read the edges BEFORE the surgery deletes them. */
+function rerootedEdges(
+  state: GameState, eids: EdgeId[], merge: ReadonlyMap<VertexId, { id: VertexId; at: SpherePoint }>,
+): { v1: VertexId; v2: VertexId; pts: SpherePoint[] }[] {
+  return [...new Set(eids)].map(eid => {
+    const e = state.edges.get(eid)!;
+    const swap = !merge.has(e.v1) && merge.has(e.v2);
+    const [u, w] = swap ? [e.v2, e.v1] : [e.v1, e.v2];
+    const pts = swap ? [...e.points].reverse() : [...e.points];
+    const mu = merge.get(u), mw = merge.get(w);
+    if (mu) pts[0] = { ...mu.at };
+    if (mw) pts[pts.length - 1] = { ...mw.at };
+    return { v1: mu?.id ?? u, v2: mw?.id ?? w, pts };
+  });
 }
 
 /**
@@ -180,12 +201,15 @@ function commitIfEncodingPreserved(state: GameState, surgery: () => void): boole
   // `toPop`/whatever triggered it is recomputed from unchanged state next frame, so a
   // few frames of delay at the very start of a session is harmless — never a correctness
   // issue, just a slightly later pop.
-  const encBefore = canonicalEncoding(state);
+  // The DECOMPRESSED encoding is compared, not canonicalEncoding(): DisaPoint compression ('3') is
+  // lossy, so two different compressed strings can describe the same position (e.g. a shared-edge
+  // triangle pop turning [2,3] into [23]) and the compressed canon would refuse a sound surgery.
+  const encBefore = encodePositionDecompressed(state).text;
   const before = canonSync(encBefore);
   if (before === null) return false;
   const snapshot = cloneState(state);
   surgery();
-  const encAfter = canonicalEncoding(state);
+  const encAfter = encodePositionDecompressed(state).text;
   const after = canonSync(encAfter);
   const forced = DEBUG.failNextCollapseGate;
   if (after === null || after !== before || forced) {
@@ -734,7 +758,7 @@ function nextDeflateDepth(anim: DeflateAnim, speed: number): number {
 /** Lay out the face's boundary vertices, boundary edges and external edges at depth `r`. */
 function deflateTo(state: GameState, anim: DeflateAnim, r: number): void {
   const { def } = anim;
-  deflateVertsTo(state, anim, r);
+  const steps = deflateVertsTo(state, anim, r);
   const ids = new Set<EdgeId>();
   for (const be of anim.edges) {
     const e = state.edges.get(be.id);
@@ -752,43 +776,80 @@ function deflateTo(state: GameState, anim: DeflateAnim, r: number): void {
     anchorEdge(state, e);
   }
   syncPseudoVertices(state, ids);
+  growExternalEdges(state, anim, steps);
   anim.r = r;
 }
 
-/** Move the face's boundary vertices to depth `r` along their tracks, growing each external
- * edge by the stretch its vertex just travelled. Leaves anim.r for the caller to advance. */
-function deflateVertsTo(state: GameState, anim: DeflateAnim, r: number): void {
+/** Move the face's boundary vertices to depth `r` along their tracks. Returns each moved vertex's
+ * traced step (old position to new) for growExternalEdges, which runs once the boundary is laid out
+ * at the new depth. Leaves anim.r for the caller to advance. */
+function deflateVertsTo(state: GameState, anim: DeflateAnim, r: number): Map<VertexId, SpherePoint[]> {
   const { def } = anim;
+  const steps = new Map<VertexId, SpherePoint[]>();
   for (const v of anim.verts) {
     const pos = deflatePoint(def, v.theta, r);
     const step = deflateTrack(def, v.theta, anim.r, r);
     step[step.length - 1] = pos;
     const vx = state.vertices.get(v.id);
     if (vx) vx.pos = { ...pos };
-    // Grow the external edge by the stretch its vertex just travelled (its old end
-    // point is the vertex's old position), keeping whatever shape smoothing gave the rest.
-    // Keep the edge's point count steady unless it actually got longer: extra points
-    // overcrowd it within a few frames, and the resample that follows (and the smoothing
-    // regime change around it) makes the edge jitter. The traced step has a point at every
-    // mesh crossing, so keep only track points at least the edge's own spacing apart, then
-    // drop any surplus right next to the vertex — points just laid on the track.
+    steps.set(v.id, step);
+  }
+  return steps;
+}
+
+/**
+ * Grow each boundary vertex's external edge along the stretch the vertex just travelled, keeping
+ * whatever shape smoothing gave the rest. Call it after the boundary edges are laid out at the new
+ * depth: thinning is checked against them.
+ *
+ * The edge first gets the whole track: through the vertex's old position (where its last segment
+ * already ended, uncrossed, last frame) and every traced point. The traced step has a point at every
+ * mesh crossing, and an overcrowded edge jitters under resampling, so the point count is then brought
+ * back to what the edge's length warrants (its old spacing; never below the old count) by dropping,
+ * flattest first, the old position and traced points — each only if the chord replacing it crosses
+ * no edge, this one included. A drop that would cross is skipped, so the edge keeps a corner where it
+ * needs one. (Before 2026-12-02 the old position was always dropped and surplus points cut from next
+ * to the vertex, unchecked: on a sharp corner or a curved track the resulting chord crossed the
+ * shrinking boundary or the edge itself, in about 1 in 15 triangle collapses with a shared edge.)
+ */
+function growExternalEdges(state: GameState, anim: DeflateAnim, steps: ReadonlyMap<VertexId, SpherePoint[]>): void {
+  for (const v of anim.verts) {
+    const step = steps.get(v.id);
     const e = v.extId === undefined ? undefined : state.edges.get(v.extId);
-    if (e) {
-      const toV = e.v2 === v.id ? e.points : [...e.points].reverse();
-      const spacing = polylineLength(toV) / (toV.length - 1);
-      const pts = toV.slice(0, -1);
-      let lastKept = pts[pts.length - 1];
-      for (const p of step.slice(0, -1)) {
-        if (sphereAngle(lastKept, p) >= spacing) { pts.push(p); lastKept = p; }
+    if (!step || !e) continue;
+    const toV = e.v2 === v.id ? e.points : [...e.points].reverse();
+    const spacing = polylineLength(toV) / (toV.length - 1);
+    const pts = [...toV, ...step.slice(1)];
+    const firstFresh = toV.length - 1; // the old position
+    const target = Math.max(toV.length, Math.round(polylineLength(pts) / spacing) + 1);
+    const others = [...state.edges.values()].filter(o => o.id !== e.id);
+    const chordOk = (i: number): boolean => {
+      const chord = [pts[i - 1], pts[i + 1]];
+      return !polylinesProperlyCross(chord, pts) && !others.some(o => polylinesProperlyCross(chord, o.points));
+    };
+    const refused = new Set<SpherePoint>();
+    while (pts.length > target) {
+      let best = -1, bestDev = Infinity;
+      for (let i = Math.max(1, firstFresh); i < pts.length - 1; i++) {
+        if (refused.has(pts[i])) continue;
+        const dev = distToGreatCircle(pts[i], pts[i - 1], pts[i + 1]);
+        if (dev < bestDev) { bestDev = dev; best = i; }
       }
-      pts.push(step[step.length - 1]);
-      const target = Math.max(toV.length, Math.round(polylineLength(pts) / spacing) + 1);
-      while (pts.length > target && pts.length > 2) pts.splice(pts.length - 2, 1);
-      e.points = e.v2 === v.id ? pts : pts.reverse();
+      if (best < 0) break;
+      if (chordOk(best)) pts.splice(best, 1);
+      else refused.add(pts[best]);
     }
+    e.points = e.v2 === v.id ? pts : pts.reverse();
   }
 }
 
+/** Distance (radians, small-angle) from `p` to the great circle through `a` and `b`; to `a` when
+ * they don't define one. */
+function distToGreatCircle(p: SpherePoint, a: SpherePoint, b: SpherePoint): number {
+  const n = cross(a, b);
+  const len = Math.hypot(n.x, n.y, n.z);
+  return len < 1e-12 ? sphereAngle(p, a) : Math.abs(p.x * n.x + p.y * n.y + p.z * n.z) / len;
+}
 
 /** Largest distance (radians) from the deflation centre to the face's current boundary. */
 function deflateRadius(state: GameState, anim: DeflateAnim): number {
@@ -968,7 +1029,7 @@ export function parallelDeadStep(
 /** Lay out a bigon with P and Q at depth `r` and its two edges `s` of the way onto the chord
  * between them. */
 function closeBigonTo(state: GameState, anim: DeflateAnim, r: number, s: number): void {
-  deflateVertsTo(state, anim, r);
+  const steps = deflateVertsTo(state, anim, r);
   const ids = new Set<EdgeId>();
   for (const be of anim.edges) {
     const e = state.edges.get(be.id);
@@ -979,6 +1040,7 @@ function closeBigonTo(state: GameState, anim: DeflateAnim, r: number, s: number)
     anchorEdge(state, e);
   }
   syncPseudoVertices(state, ids);
+  growExternalEdges(state, anim, steps);
   anim.r = r;
 }
 
@@ -1187,7 +1249,8 @@ export function tripleParallelDeadStep(
 //
 // Condition: a dead region whose boundary is a triangle — exactly 3 entries,
 // all three vertices degree 3. Each vertex has exactly one external edge
-// (to some neighbour X, Y, Z).
+// (to some neighbour X, Y, Z). Two vertices may share theirs: a second edge
+// alongside their side (the far side of a bigon); it becomes a self-loop on A.
 //
 // Animation: the dead face deflates in place (see the shared section above).
 //
@@ -1201,15 +1264,14 @@ export interface TriangleDeadCollapse {
   a: VertexId;                          // lowest-ID vertex (kept after pop)
   b: VertexId;                          // deleted on pop
   c: VertexId;                          // deleted on pop
-  triangleEdges: [EdgeId, EdgeId, EdgeId];
   /** The dead face's boundary walk: each vertex with the triangle edge leaving it. */
   loop: { vid: VertexId; eid: EdgeId }[];
   edgeA: EdgeId;                        // external edge at A (kept)
   edgeB: EdgeId;                        // external edge at B → becomes A–Y
   edgeC: EdgeId;                        // external edge at C → becomes A–Z
-  x: VertexId;                          // external neighbour of A
-  y: VertexId;                          // external neighbour of B
-  z: VertexId;                          // external neighbour of C
+  x: VertexId;                          // external neighbour of A (a triangle vertex if A shares its external edge)
+  y: VertexId;                          // external neighbour of B (likewise)
+  z: VertexId;                          // external neighbour of C (likewise)
   /** Deflation state, built on the first animation frame. */
   deflate: DeflateAnim | null;
 }
@@ -1232,10 +1294,12 @@ export function detectTriangleDead(state: GameState): TriangleDeadCollapse | nul
     const exts = vids.map(vid => externalEdges(state, vid, triEdgeSet)[0] ?? null);
     if (exts.some(ex => !ex)) continue;
 
-    // Skip if any external neighbour is itself a triangle vertex (surgery would
-    // try to re-root an edge onto a vertex being deleted, leaving a false appendage).
+    // An external edge may join two triangle vertices: a second edge alongside a triangle side, the
+    // far side of a bigon (both ends spend their one external edge on it). It follows both ends onto
+    // the centre and becomes a self-loop on A (rerootedEdges). At most one vertex pair can share one,
+    // so some external neighbour lies outside the face: the deflation's outside point.
     const triVidSet = new Set<VertexId>(vids);
-    if (exts.some(ex => triVidSet.has(ex!.nbr))) continue;
+    if (exts.every(ex => triVidSet.has(ex!.nbr))) continue;
 
     // Pick lowest-ID vertex as the anchor A.
     const sorted = [...vids].sort((x, y) => x - y);
@@ -1246,7 +1310,6 @@ export function detectTriangleDead(state: GameState): TriangleDeadCollapse | nul
     return {
       kind: 'triangle-dead',
       a: aId, b: bId, c: cId,
-      triangleEdges: triEdgeIds,
       loop: realEntries.map(en => ({ vid: en.vertexId, eid: en.edgeId })),
       edgeA: extMap.get(aId)!.eid,
       edgeB: extMap.get(bId)!.eid,
@@ -1280,7 +1343,9 @@ export function triangleDeadStep(
   }
 
   if (!collapse.deflate) {
-    const vx = state.vertices.get(collapse.x);
+    // Any external neighbour that isn't a triangle vertex (one can be: see detectTriangleDead).
+    const tri = new Set([collapse.a, collapse.b, collapse.c]);
+    const vx = state.vertices.get([collapse.x, collapse.y, collapse.z].find(n => !tri.has(n))!);
     const ext = new Map([[collapse.a, collapse.edgeA], [collapse.b, collapse.edgeB], [collapse.c, collapse.edgeC]]);
     collapse.deflate = vx ? startDeflate(state, collapse.loop, ext, vx.pos) : null;
     if (!collapse.deflate) {
@@ -1297,17 +1362,16 @@ export function triangleDeadStep(
   // Finish onto the centre: every vertex and the end of every external edge
   // arrive at it along their own tracks.
   const ok = finishDeflateAndCommit(state, anim, () => {
-    const aToY = pointsFrom(state.edges.get(collapse.edgeB)!, collapse.b);
-    aToY[0] = { ...center };
-    const aToZ = pointsFrom(state.edges.get(collapse.edgeC)!, collapse.c);
-    aToZ[0] = { ...center };
+    // B's and C's external edges re-rooted at A (A's own is among them when it joins A to B or C).
+    const atA = { id: collapse.a, at: center };
+    const rerooted = rerootedEdges(state, [collapse.edgeB, collapse.edgeC],
+      new Map([[collapse.a, atA], [collapse.b, atA], [collapse.c, atA]]));
 
     va.pos = { ...center };
     // B, C and every edge incident to either — the triangle edges, the external edges, and any
     // extra edges eliminateIsolatedVertex created next to B or C during the animation.
     deleteVertices(state, [collapse.b, collapse.c]);
-    addEdge(state, collapse.a, collapse.y, aToY);
-    addEdge(state, collapse.a, collapse.z, aToZ);
+    for (const r of rerooted) addEdge(state, r.v1, r.v2, r.pts);
 
     safeRecompute(state, 'triangleDeadStep');
   });
@@ -1556,6 +1620,11 @@ function shrinkTowardAnchor(
 // Condition: a dead region whose single boundary is a quadrilateral — exactly
 // 4 entries, all 4 vertices degree 3, each with exactly 1 external edge.
 //
+// Two adjacent vertices may share their external edge: a second edge alongside
+// their side (the far side of a bigon). That side is then always a merged pair,
+// so the shared edge becomes a self-loop on P or Q. An external edge joining
+// OPPOSITE vertices (a chord) is still skipped.
+//
 // Labeling preference: A-B and C-D should be "opposite" edges that share the
 // same outside region (so the collapse is symmetric).  If the other pair
 // (B-C and D-A) shares an outside region instead, rotate by one step.
@@ -1571,6 +1640,7 @@ function shrinkTowardAnchor(
 //   • Delete A, B, C, D and all incident edges.
 //   • Create P and Q plus 5 edges: P→nbrA, P→nbrB, Q→nbrC, Q→nbrD, P→Q.
 //     The P→Q edge uses the geometry of the former B→C edge (D→A is dropped).
+//     A shared external edge (A–B or C–D) is one edge, a loop on P or Q.
 
 export interface QuadDeadCollapse {
   kind: 'quad-dead';
@@ -1613,6 +1683,12 @@ export interface QuadDeadCollapse {
   // across that content. Null when nothing nearby needs steering around.
   bcWaypoint: SpherePoint | null;
   daWaypoint: SpherePoint | null;
+  // A merged pair's shared external edge (the outer side of a bigon on side AB or CD), frozen at
+  // detection and oriented from that side's first vertex (A or C). Each frame it takes back the
+  // stretch of the side its two vertices have travelled, so it and the side together keep tracing
+  // the bigon's original boundary. Null when the pair has two separate external edges.
+  sharedAB: SpherePoint[] | null;
+  sharedCD: SpherePoint[] | null;
   t: number;               // animation progress: 0 at detection, 1 once merged
 }
 
@@ -1655,11 +1731,23 @@ export function detectQuadDead(state: GameState): QuadDeadCollapse | null {
     // Pair 1-3 shares outside? (v1-v2 and v3-v0)
     const pair13Same = out1 === out3 && out1 >= 0;
 
+    // A side whose two vertices also share their external edge (the far side of a bigon hanging off
+    // that side) must be one of the merged pairs: the shared edge then becomes a self-loop on P or Q.
+    // Merging the other pair would also be sound, but would leave P and Q joined by two edges.
+    // An external CHORD (joining opposite vertices, outside the face) is still skipped: BC/DA's
+    // deform-in-place dragged across the chord's neighbours there, while the board's other collapses
+    // reduce it without crossings (failureSaves/sweep-s5-g17-diverged-m3.json, 2026-12-02).
+    if (exts.some((x, i) => x!.nbr === vids[(i + 2) % 4])) continue;
+    const doubledSide = (i: number) => exts[i]!.nbr === vids[(i + 1) % 4];
+    const doubled02 = doubledSide(0) || doubledSide(2);
+    const doubled13 = doubledSide(1) || doubledSide(3);
+    if (doubled02 && doubled13) continue; // impossible at degree 3; refuse rather than guess
+
     let a: VertexId, b_: VertexId, c: VertexId, d: VertexId;
     let edgeAB: EdgeId, edgeBC: EdgeId, edgeCD: EdgeId, edgeDA: EdgeId;
     let extA: typeof extA0, extB: typeof extA0, extC: typeof extA0, extD: typeof extA0;
 
-    if (pair02Same || !pair13Same) {
+    if (doubled02 || (!doubled13 && (pair02Same || !pair13Same))) {
       // Preferred: A=v0, B=v1, C=v2, D=v3
       [a, b_, c, d] = [vids[0], vids[1], vids[2], vids[3]];
       [edgeAB, edgeBC, edgeCD, edgeDA] = quadEdgeIds;
@@ -1671,12 +1759,11 @@ export function detectQuadDead(state: GameState): QuadDeadCollapse | null {
       [extA, extB, extC, extD] = [extB0, extC0, extD0, extA0];
     }
 
-    // Skip degenerate cases where surgery would create self-loops or ID conflicts.
-    const allExtNbrs = [extA.nbr, extB.nbr, extC.nbr, extD.nbr];
-    const quadVidSet = new Set([a, b_, c, d]);
-    if (allExtNbrs.some(nbr => quadVidSet.has(nbr))) continue; // external nbr is quad vertex
-    if (extA.nbr === extB.nbr) continue; // P would have a self-loop via its two external edges
-    if (extC.nbr === extD.nbr) continue; // Q would have a self-loop
+    // A doubled side's shared external edge is re-rooted on P/Q by the surgery as a loop
+    // (rerootedEdges). Still skipped: two external edges of a merged pair running to the same
+    // outside vertex.
+    if (extA.eid !== extB.eid && extA.nbr === extB.nbr) continue;
+    if (extC.eid !== extD.eid && extC.nbr === extD.nbr) continue;
 
     // Snapshot the 4 boundary edges now, oriented as documented on the
     // interface, for A/B/C/D to reel along during the animation.
@@ -1700,16 +1787,50 @@ export function detectQuadDead(state: GameState): QuadDeadCollapse | null {
     const bcWaypoint = needsDetour ? occupiedCentroidAntipode(state, new Set([b_, c])) : null;
     const daWaypoint = needsDetour ? occupiedCentroidAntipode(state, new Set([d, a])) : null;
 
-    return {
+    const collapse: QuadDeadCollapse = {
       kind: 'quad-dead',
       a, b: b_, c, d,
       edgeAB, edgeBC, edgeCD, edgeDA,
       extA: extA.eid, extB: extB.eid, extC: extC.eid, extD: extD.eid,
       nbrA: extA.nbr, nbrB: extB.nbr, nbrC: extC.nbr, nbrD: extD.nbr,
-      abPath, cdPath, bcPath, daPath, bcWaypoint, daWaypoint, t: 0,
+      abPath, cdPath, bcPath, daPath, bcWaypoint, daWaypoint,
+      sharedAB: extA.eid === extB.eid ? frozen(extA.eid, a) : null,
+      sharedCD: extC.eid === extD.eid ? frozen(extC.eid, c) : null,
+      t: 0,
     };
+    // A merged pair with a shared edge: the reel-in can drag BC or DA across that edge or other
+    // structure (at B, side AB, BC and the shared edge meet, and B sliding along AB leaves no clean
+    // path for both; 2026-12-02 sweeps: 8 of 30 crossed). Rehearse it and leave any that would cross.
+    if ((collapse.sharedAB || collapse.sharedCD) && quadRehearsalCrosses(state, collapse)) continue;
+    return collapse;
   }
   return null;
+}
+
+/** Would `collapse`'s animation (quadDeadStep frames up to the pop, on a copy of the board, without
+ * smoothing) make any of the edges it moves cross an edge it did not already cross? */
+function quadRehearsalCrosses(state: GameState, collapse: QuadDeadCollapse): boolean {
+  const sim = cloneState(state);
+  const run: QuadDeadCollapse = { ...collapse };
+  const moved = [...new Set([run.edgeAB, run.edgeBC, run.edgeCD, run.edgeDA, run.extA, run.extB, run.extC, run.extD])];
+  const crossingPairs = (): Set<string> => {
+    const out = new Set<string>();
+    for (const id of moved) {
+      const e = sim.edges.get(id);
+      if (!e) continue;
+      for (const o of sim.edges.values())
+        if (polylinesProperlyCross(e.points, o.points)) out.add(`${Math.min(id, o.id)}/${Math.max(id, o.id)}`);
+    }
+    return out;
+  };
+  const before = crossingPairs();
+  const delta = QUAD_DEAD_STEP_DELTA * tunables.quadDeadSpeed;
+  if (!(delta > 0)) return false;
+  while (1 - run.t >= QUAD_DEAD_POP_FRACTION) {
+    quadDeadStep(sim, run);
+    for (const p of crossingPairs()) if (!before.has(p)) return true;
+  }
+  return false;
 }
 
 
@@ -1750,18 +1871,6 @@ export function quadDeadStep(
       return { done: true, popAt: null };
     }
 
-    // External edge geometry oriented away from the old vertex, starting at its merge point. (A-D
-    // themselves are deleted by the surgery, so nothing outside the encoding gate moves them.)
-    const buildExt = (e: Edge, fromVid: VertexId, newOrigin: SpherePoint): SpherePoint[] => {
-      const pts = pointsFrom(e, fromVid);
-      pts[0] = { ...newOrigin };
-      return pts;
-    };
-    const pToNbrA = buildExt(eExtA, collapse.a, midAB);
-    const pToNbrB = buildExt(eExtB, collapse.b, midAB);
-    const qToNbrC = buildExt(eExtC, collapse.c, midCD);
-    const qToNbrD = buildExt(eExtD, collapse.d, midCD);
-
     // P→Q from the (now nearly-collapsed) live BC edge, re-anchored at both ends.
     const pToQ = pointsFrom(eBC, collapse.b);
     pToQ[0] = { ...midAB };
@@ -1769,6 +1878,12 @@ export function quadDeadStep(
 
     const p = Math.min(collapse.a, collapse.b);
     const q = Math.min(collapse.c, collapse.d);
+
+    // External edges re-rooted at their merge points. (A-D themselves are deleted by the surgery, so
+    // nothing outside the encoding gate moves them.)
+    const atP = { id: p, at: midAB }, atQ = { id: q, at: midCD };
+    const rerooted = rerootedEdges(state, [collapse.extA, collapse.extB, collapse.extC, collapse.extD],
+      new Map([[collapse.a, atP], [collapse.b, atP], [collapse.c, atQ], [collapse.d, atQ]]));
 
     const ok = commitIfEncodingPreserved(state, () => {
       deleteVertices(state, [collapse.a, collapse.b, collapse.c, collapse.d]);
@@ -1785,10 +1900,7 @@ export function quadDeadStep(
         isMidpoint: true,
       });
 
-      addEdge(state, p, collapse.nbrA, pToNbrA);
-      addEdge(state, p, collapse.nbrB, pToNbrB);
-      addEdge(state, q, collapse.nbrC, qToNbrC);
-      addEdge(state, q, collapse.nbrD, qToNbrD);
+      for (const r of rerooted) addEdge(state, r.v1, r.v2, r.pts);
       addEdge(state, p, q, pToQ);
 
       safeRecompute(state, 'quadDeadStep');
@@ -1832,7 +1944,17 @@ export function quadDeadStep(
     eDA.points = eDA.v1 === collapse.d ? newPts : [...newPts].reverse();
   }
 
-  // External edges: re-anchor the quad-vertex endpoint only.
+  // External edges: re-anchor the quad-vertex endpoint only — except a shared one, which runs from
+  // the first vertex back along the side it has travelled, round its frozen self, and on along the
+  // side to the second vertex.
+  const shared = (eid: EdgeId, frozenPts: SpherePoint[], side: SpherePoint[], first: VertexId): void => {
+    const e = state.edges.get(eid);
+    if (!e) return;
+    const pts = [...pathSlice(side, 0, half).reverse(), ...frozenPts.slice(1, -1), ...pathSlice(side, 1 - half, 1).reverse()];
+    e.points = e.v1 === first ? pts : pts.reverse();
+  };
+  if (collapse.sharedAB) shared(collapse.extA, collapse.sharedAB, collapse.abPath, collapse.a);
+  if (collapse.sharedCD) shared(collapse.extC, collapse.sharedCD, collapse.cdPath, collapse.c);
   for (const eid of [collapse.extA, collapse.extB, collapse.extC, collapse.extD]) {
     const e = state.edges.get(eid);
     if (e) anchorEdge(state, e);
@@ -2047,9 +2169,10 @@ export function enclosedTriangleStep(
 // Naively eliminating W would leave A with degree 1 (a false appendage).
 // Instead:
 //   • If A's external neighbour X is live  → leave the bigon in place.
-//   • If A's external neighbour X is dead  → W slerps to A; on collision A is
-//     deleted, the two bigon edges become a self-loop on W, and A's external
-//     edge is re-rooted at W (giving W degree 3 = dead).
+//   • If A's external neighbour X is dead  → the empty bigon face deflates in
+//     place (W and A meet at its centre); then A is deleted, the two bigon
+//     edges become a self-loop on W, and A's external edge is re-rooted at W
+//     (giving W degree 3 = dead).
 
 export interface BigonTipCollapse {
   kind: 'bigon-tip';
@@ -2059,9 +2182,10 @@ export interface BigonTipCollapse {
   e2: EdgeId;     // second bigon edge (between W and A)
   eExt: EdgeId;   // A's single external edge
   x: VertexId;    // external neighbour of A
+  /** Deflation of the empty bigon face, built on the first animation frame. */
+  deflate: DeflateAnim | null;
 }
 
-const BIGON_TIP_SHRINK_STEP = 0.09;
 const BIGON_TIP_POP_RADIUS  = 0.04;
 
 /**
@@ -2116,15 +2240,18 @@ export function detectBigonTip(state: GameState): BigonTipCollapse | null {
     }));
     if (bigonFace === undefined || !faceIsEmpty(state, bigonFace)) continue;
 
-    return { kind: 'bigon-tip', w: v.id, a: A, e1: e1.id, e2: e2.id, eExt: eExt.id, x };
+    return { kind: 'bigon-tip', w: v.id, a: A, e1: e1.id, e2: e2.id, eExt: eExt.id, x, deflate: null };
   }
   return null;
 }
 
 /**
- * One frame of bigon-tip collapse.  W slerps toward A; on contact A is deleted,
- * the two bigon edges become a self-loop on W, and A's external edge is
- * re-rooted at W.  Result: W.degree = 3 (dead), no false appendage.
+ * One frame of bigon-tip collapse. The empty bigon face deflates in place (see "Deflate-in-place
+ * animation"): W and A ride their tracks into it, A's external edge growing behind A, so the bigon
+ * edges only ever pass through the face they bound. Once it is small it finishes onto its centre, A
+ * is deleted, W gets a self-loop and A's external edge is re-rooted at W. Result: W.degree = 3
+ * (dead), no false appendage. (Until 2026-12-03 W slerped straight at A and the bigon edges were
+ * pulled toward A, which swept long curved bigon edges through whatever lay outside the bigon.)
  * @public
  */
 export function bigonTipStep(
@@ -2134,48 +2261,42 @@ export function bigonTipStep(
   const vw = state.vertices.get(collapse.w);
   const va = state.vertices.get(collapse.a);
   if (!vw || !va) return { done: true, popAt: null };
+  if (!state.edges.has(collapse.e1) || !state.edges.has(collapse.e2) || !state.edges.has(collapse.eExt)) return { done: true, popAt: null };
 
-  const target = va.pos;
-  const dist = sphereAngle(vw.pos, target);
+  if (!collapse.deflate) {
+    const vx = state.vertices.get(collapse.x);
+    const loop = [{ vid: collapse.w, eid: collapse.e1 }, { vid: collapse.a, eid: collapse.e2 }];
+    collapse.deflate = vx ? startDeflate(state, loop, new Map([[collapse.a, collapse.eExt]]), vx.pos) : null;
+    if (!collapse.deflate) {
+      console.warn('[bigonTipStep] could not build the deflation for', loop);
+      return { done: true, popAt: null };
+    }
+  }
+  const anim = collapse.deflate;
+  deflateTo(state, anim, nextDeflateDepth(anim, tunables.bigonTipSpeed));
+  // Hold (still shrinking) until the canon engine can vet the surgery.
+  if (deflateRadius(state, anim) >= BIGON_TIP_POP_RADIUS || !canonReady()) return { done: false, popAt: null };
 
-  if (dist < BIGON_TIP_POP_RADIUS) {
-    if (!canonReady()) return { done: false, popAt: null }; // hold until the engine can vet the surgery
-    const popAt = { ...target };
-
-    const e1   = state.edges.get(collapse.e1);
-    const e2   = state.edges.get(collapse.e2);
-    const eExt = state.edges.get(collapse.eExt);
-    if (!e1 || !e2 || !eExt) return { done: true, popAt: null };
-
-    // Re-root A's external edge: replace A's endpoint with W's position.
-    const aToX = pointsFrom(eExt, collapse.a);
-    aToX[0] = { ...target };
-
+  const popAt = { ...anim.def.center };
+  const ok = finishDeflateAndCommit(state, anim, () => {
+    // Re-root A's external edge at W (which ends at the centre, where A now is).
+    const aToX = pointsFrom(state.edges.get(collapse.eExt)!, collapse.a);
+    aToX[0] = { ...popAt };
     // Self-loop on W: a real small circle on the side away from the external edge. Never the two
     // bigon edges concatenated: squeezed onto A they pass back through A mid-loop, and with W now
     // sitting on A that pinched sliver can read as enclosing the far side of the sphere (testSave-20
     // + 9→-4 put a bare spot inside it and the gate refused every pop). Pointing the circle along the
     // old bigon instead overlaps the external edge's first segment. Opposite it is the bigon's outer
     // face, which lies on both sides of the external edge at A.
-    const awayFromX = { x: 2 * target.x - aToX[1].x, y: 2 * target.y - aToX[1].y, z: 2 * target.z - aToX[1].z };
-    const loopPoints = smallCircleSelfLoop(target, awayFromX, SELF_LOOP_SYNTH_RADIUS);
-
-    const ok = commitIfEncodingPreserved(state, () => {
-      deleteVertices(state, [collapse.a]);
-      vw.pos = { ...target }; // W takes A's former position
-      addEdge(state, collapse.w, collapse.w, loopPoints);
-      addEdge(state, collapse.w, collapse.x, aToX);
-      safeRecompute(state, 'bigonTipStep');
-    });
-    return { done: true, popAt: ok ? popAt : null };
-  }
-
-  // Slerp W toward A; re-anchor bigon edge endpoints.
-  const step = scaledStep(BIGON_TIP_SHRINK_STEP, tunables.bigonTipSpeed);
-  vw.pos = slerp(vw.pos, target, step);
-  for (const eid of [collapse.e1, collapse.e2]) pullEdgeToward(state, state.edges.get(eid), target, step);
-
-  return { done: false, popAt: null };
+    const awayFromX = { x: 2 * popAt.x - aToX[1].x, y: 2 * popAt.y - aToX[1].y, z: 2 * popAt.z - aToX[1].z };
+    const loopPoints = smallCircleSelfLoop(popAt, awayFromX, SELF_LOOP_SYNTH_RADIUS);
+    deleteVertices(state, [collapse.a]);
+    vw.pos = { ...popAt };
+    addEdge(state, collapse.w, collapse.w, loopPoints);
+    addEdge(state, collapse.w, collapse.x, aToX);
+    safeRecompute(state, 'bigonTipStep');
+  });
+  return { done: true, popAt: ok ? popAt : null };
 }
 
 // ===========================================================================
