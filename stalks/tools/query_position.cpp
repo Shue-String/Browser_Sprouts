@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
         std::cout << stalks::childrenTrackedJson(enc) << "\n";
         return 0;
     }
-    if (argc >= 6 && std::string(argv[2]) == "--region-moves") {
+    if (argc >= 7 && std::string(argv[2]) == "--region-moves") {
         const int comp = std::atoi(argv[3]);
         const int region = std::atoi(argv[4]);
         const int boundary = std::atoi(argv[5]);

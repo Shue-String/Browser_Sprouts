@@ -20,6 +20,14 @@ Bnd rotated(const Bnd& b, int shift);
 // The mirror image of the walk (reversed direction), re-emitted in Dyck form.
 Bnd mirrored(const Bnd& b);
 
+// The lexicographically least rotation and every shift producing it (ascending; more than one
+// means the walk has a rotational automorphism). Both come out of one pass over the rotations.
+struct CanonRotation {
+    Bnd canon;
+    std::vector<int> shifts;
+};
+CanonRotation canonicalRotationShifts(const Bnd& b);
+
 // Lexicographically least rotation. If outShift is given, receives the smallest shift
 // that produces it.
 Bnd canonicalRotation(const Bnd& b, int* outShift = nullptr);

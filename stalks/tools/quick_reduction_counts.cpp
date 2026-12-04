@@ -20,6 +20,7 @@
 #include "graph.hpp"
 #include "position.hpp"
 #include "savefile.hpp"
+#include "tool_util.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -35,22 +36,9 @@
 #include <vector>
 
 using namespace stalks;
+using stalks_tools::csvQuote;
 
 namespace {
-
-// The key alphabet (digits, 'a'-'z' ports, ',', brackets, '|', 'M' for multi-region) never
-// contains a double quote, but commas are common -- always quote the field for safety.
-std::string csvQuote(const std::string& s) {
-    std::string out = "\"";
-    for (char c : s) {
-        if (c == '"')
-            out += "\"\"";
-        else
-            out += c;
-    }
-    out += "\"";
-    return out;
-}
 
 }  // namespace
 

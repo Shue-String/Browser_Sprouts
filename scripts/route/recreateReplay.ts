@@ -18,15 +18,13 @@ import type { GameState } from '../../src/model/types';
 import { smoothStep, resampleAllEdges, resetActivityTimer } from '../../src/model/smooth';
 import { readFileSync } from 'node:fs';
 import { deserializeGameState } from '../../src/model/saveState';
-import { encodePositionDecompressed } from '../../src/model/encoding';
-import { canon } from '../../src/engine/stalks';
+import { stateCanon } from '../../src/model/encoding';
 import { relax, edgeCrossings } from './routeHarness';
 
 
 // SAVE=<file>: compare each replayed position's canon with the saved game's own (catches a replay
 // that matches every token yet diverges topologically).
 const saved = process.env.SAVE ? deserializeGameState(JSON.parse(readFileSync(process.env.SAVE, 'utf8'))) : null;
-const canonOf = async (s: GameState): Promise<string> => { const t = encodePositionDecompressed(s).text; return t === '' ? 'N' : canon(t); };
 
 const seq = parseMoveSequence(process.argv[2]);
 const state = createInitialState(seq.spots);
@@ -76,8 +74,8 @@ for (let i = 0; i < seq.moves.length; i++) {
   }
   if (saved) {
     const ws = i + 1 < saved.history.length ? saved.history[i + 1].state : saved.state; recomputeRegions(ws);
-    const want = await canonOf(ws);
-    const got = await canonOf(state);
+    const want = await stateCanon(ws);
+    const got = await stateCanon(state);
     if (process.env.REGIONS && i + 1 === Number(process.env.REGIONS)) {
       const show = (nm: string, st: GameState) => { console.log(`   ${nm}:`); for (const r of st.regions.values()) if (!r.isDead) console.log(`     R${r.id}${r.isOuter ? '*' : ''}`, r.boundaries.map(b => b.entries.filter(e => e.vertexId > -9000).map(e => e.vertexId).join(' ')).join(' | ')); };
       show('replay', state); show('save', ws);

@@ -7,7 +7,7 @@
  */
 
 import type { GameState, Vertex, Edge, Region, VertexId, EdgeId } from './types';
-import { VertexType, VertexVisualState } from './types';
+import { VertexVisualState } from './types';
 import { normalize } from '../math/sphere';
 import type { SpherePoint } from '../math/sphere';
 import { initialSpotLabels } from './vertexLabels';
@@ -87,7 +87,6 @@ export function createInitialState(n: number): GameState {
     vertices.set(vid, {
       id:     vid,
       pos:    positions[i],
-      type:   VertexType.Spot,
       degree: 0,
       visual: VertexVisualState.Active,
     });

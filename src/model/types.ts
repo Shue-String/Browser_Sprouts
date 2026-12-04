@@ -58,7 +58,6 @@ export enum VertexVisualState {
 export interface Vertex {
   id: VertexId;
   pos: SpherePoint;           // position on unit sphere
-  type: VertexType;
   degree: number;             // 0, 1, 2, or 3
   visual: VertexVisualState;
   /** True only for the midpoint vertex W created at the centre of each move. */

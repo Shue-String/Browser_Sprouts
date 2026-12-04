@@ -62,6 +62,7 @@
 #include "graph.hpp"
 #include "moves.hpp"
 #include "position.hpp"
+#include "tool_util.hpp"
 
 #include <cstdio>
 #include <fstream>
@@ -74,18 +75,9 @@
 #include <vector>
 
 using namespace stalks;
+using stalks_tools::csvField;
 
 namespace {
-
-void csvField(std::string& out, const std::string& s) {
-    // Encodings contain commas -> always quote; double any embedded quotes.
-    out += '"';
-    for (char c : s) {
-        if (c == '"') out += '"';
-        out += c;
-    }
-    out += '"';
-}
 
 const char* moveKindName(MoveKind k) {
     switch (k) {

@@ -115,7 +115,7 @@ Pseudo-vertex fields (parallel-edge orientation fix; see memory `reference_pseud
 |---|---|
 | `entryIsForward(entry, edge)` | Does this (non-pseudo-half) boundary entry walk its edge v1→v2? Reads `BoundaryEntry.selfLoopRev` — a raw self-loop's two faces can't be told apart by endpoints. Use it instead of `edge.v1 === entry.vertexId` |
 | `edgePtsForEntry(entry, edge)` | Slice of `edge.points` a boundary entry traverses — full edge for ordinary entries (direction from `entryIsForward`), or just the relevant half when `pseudoHalf` is set |
-| `applyMove(state, move)` | Apply a committed move: add midpoint vertex + two edges, then recompute regions |
+| `applyMove(state, move, record?)` | Apply a move: add midpoint vertex + two edges, then recompute regions. `record` (live commits only: `commitStroke`, the input handler, the console aid) adds it to the debug `moveLog`; trial moves on a cloned board leave it off — there are hundreds per position and each entry keeps a graph snapshot |
 | `strokeMidIndex(stroke)` | Index of the stroke sample nearest its arc-length midpoint, where `applyMove` puts the new spot |
 | `bearingFrom(from, to)` | Compass bearing from one sphere point to another |
 | `pointAtBearing(from, bearing, dist)` | Sphere point reached by walking a bearing/distance from `from` |
@@ -137,7 +137,7 @@ origin/head, which can't tell a self-loop's two darts apart), `SpliceSlot.after 
 (`computeSpliceSlots`: the old dart a new dart is inserted after, named by edge AND direction since a
 self-loop's two darts share one edge; null at a degree-0 vertex), `buildSubpositions`
 (group regions into subpositions by connected component via edge `leftRegion`/`rightRegion`
-adjacency), `classifyVertexByDegree` (degree-only cache update; authoritative classification
+adjacency), the degree pass that sets each vertex's `visual` (nothing else is cached on a vertex; classification
 is `classifyVertexFull` in encoding.ts).
 
 ---
@@ -165,9 +165,12 @@ is `classifyVertexFull` in encoding.ts).
 | `canonicalEncoding(state)` | The canonical position string — topological invariant. (No longer the dead-region gate: DisaPoint `3` compression is lossy, so `commitIfEncodingPreserved` compares `encodePositionDecompressed(state).text` canons instead) |
 | `encodePosition(state)` | Full encoding: returns `EncodingResult { text, vertexSymbols, charInfo, ... }` |
 | `encodePositionDecompressed(state)` | Encoding variant without the compact bracket/⊕ compression passes (lossless — DisaPoint `3` is not applied); display/debugging, and the dead-region surgery gate |
-| `trackedLayout(state)` | "Which board vertex is each canonical token": the engine's canonical spelling of the DECOMPRESSED live encoding with every token traced to its live vertex/edge — `comps` ([component][region][boundary][token] → `TokenInfo`) and per-character `charInfo` (separators and `N` carry none). THE one walk of `canonicalizeTrackedProvenanceSync`'s output (used by `resolveViaProvenance`, occurrenceMap.ts, main.ts's encoding-bar hover); null until the engine loads. Its per-component walk also fixed the `wrapCanonDisplay` hover misalignment after a `⊕` |
+| `stateCanon(state)` | Canonical identity of a board, comparable with `canon()` of an engine child's `enc`: engine canon of the DECOMPRESSED encoding, `''` → `N`. The one implementation (hover verification, the background pass, every route script) |
+| `classifyAllVertices(state)` | `classifyVertexFull` for every real vertex; shared by the encoder and `faceCheck` |
+| `resolvedMoveOf(resolved)` | A `ResolvedMove` (for candidate synthesis) from `resolveMoveVertices`' output |
+| `trackedLayout(state, dec?)` | "Which board vertex is each canonical token": the engine's canonical spelling of the DECOMPRESSED live encoding with every token traced to its live vertex/edge — `comps` ([component][region][boundary][token] → `TokenInfo`) and per-character `charInfo` (separators and `N` carry none). THE one walk of `canonicalizeTrackedProvenanceSync`'s output (used by `resolveViaProvenance`, occurrenceMap.ts, main.ts's encoding-bar hover); null until the engine loads. Its per-component walk also fixed the `wrapCanonDisplay` hover misalignment after a `⊕` |
 | `classifyVertexFull(vid, state)` | Authoritative region-aware vertex classification (Spot/Appendage/Scab/Membrane/Joint/Dead). A degree-2 vertex visited twice in one walk: Joint if both arcs of that walk hold a live vertex, Scab if one does — or, when neither does, if the face's OTHER boundaries do (a distal scab; until 2026-10-16 this case read Dead, so e.g. a join next to a lone spot encoded `0+0+0,0` instead of `0+0,0+0,2`) |
-| `resolveMoveVertices(state, move)` | Resolve a `MoveInfo` move descriptor to concrete `ResolvedMoveVertices` against a given state. First tries `resolveViaProvenance` (exact: the engine's own `canonicalizeTrackedProvenance` of the decompressed encoding, used for any component canon spells identically decompressed); otherwise the TS re-derivation, with engine component → live subposition matched by each subposition's own canon (`liveComponentIndex`) |
+| `resolveMoveVertices(state, move)` | Resolve a `MoveInfo` move descriptor to concrete `ResolvedMoveVertices` against a given state, via `resolveViaProvenance`: a move's indices address canon's component with its pseudo-points (`3`/`4`/`5`/`6`) expanded the engine's way (`decompressedCanonComponent`, mirrors `Component::decompressed`: membranes in place, interior regions appended), which is bridged to the board's `trackedLayout` by running it through the same tracked canonicalizer and zipping the two provenances. Null for InteriorPseudo, bad indices, or before the engine loads. (The TS re-derivation fallback was removed 2026-11-25: it ordered regions/boundaries by the TS sort and mistranslated every move in a component containing a `4`.) |
 
 Internal pipeline: `assignMembraneLetters` → `buildVertexSymbols` → `buildRegionReprs` →
 `applyAllCompressions` (DisaPoint, HollowPoint, Triplet, SplitPoint passes) →
@@ -363,11 +366,10 @@ smoothing. Joins (two different boundaries) are a clearance-weighted shortest pa
 
 | Function | Description |
 |---|---|
-| `candidateStrokeStream(state, parsed)` | LAZY generator of candidate sphere-point strokes reproducing a parsed move (for Recreate/preview); each group is built only when iteration reaches it. Order: plain geodesic / round loop first when nothing must be enclosed, then `routedCandidates`, then the legacy bowed/Voronoi candidates. Every candidate passes through `withMidClearance`. First-hit callers (synthesizeMove, Recreate no-pause, PB hover/precompute) iterate this — simple moves then never build router meshes (~100 ms → <5 ms per move) |
+| `candidateStrokeStream(state, parsed)` | LAZY generator of candidate sphere-point strokes reproducing a parsed move (for Recreate/preview); each group is built only when iteration reaches it. Order: plain geodesic / round loop first when nothing must be enclosed, then `routedCandidates`, then (self-loops) `voronoiSelfLoopArcs` and loop circles, then `junctionVoronoiCandidates` for anything enclosing. Four older generators (bowed arcs, centroid enclosure bows, targeted self-loop circles, Voronoi boundary arcs) were removed 2026-11-15: 0 first wins over 2,272 engine children, and an 8-game pipeline sweep was identical with and without them (491/501). Every candidate passes through `withMidClearance`. First-hit callers (synthesizeMove, Recreate no-pause, PB hover/precompute) iterate this — simple moves then never build router meshes (~100 ms → <5 ms per move) |
 | `withMidClearance(state, stroke)` (internal generator) | When a candidate's new spot (`strokeMidIndex`) would land within `MID_CROWDED` (0.04 rad) of an existing edge or spot (e.g. a geodesic beside a near-geodesic edge joining the same spots, or one passing over an intermediate spot), yields copies nudged off it to ~`MID_TARGET` (0.07 rad) before the original: same side first (same topology), then the far side. A nudge is kept only if it improves clearance. Helpers: `nearestObstacle`, `bumpStroke` (sin-tapered sideways push) |
 | `candidateStrokes(state, parsed)` | `[...candidateStrokeStream()]` — for callers needing every candidate (Recreate pause-mode display, debug, scripts) |
 | `smallCircleSelfLoop(v, hint, radius, sampleCount?)` | Synthesize a small-circle self-loop stroke at vertex `v`, biased toward `hint` |
-| `enclosureCandidates(state, parsed)` | Candidate strokes specifically for enclosure-style moves |
 | `strokeCrossesEdges(state, stroke, skipEdgeId?)` | Does the stroke cross or TOUCH any existing edge — spherical, camera-independent, via `arcsProperlyCross` (meeting at a shared vertex doesn't count; end segments ARE tested) plus `polylinesTouch` (within `STROKE_TOUCH` = 1e-4 rad away from the stroke's end vertices). 2026-10-12: the old endpoint-skip arguments are gone, every caller uses this one rule. 2026-10-13: touching added — a plain geodesic between two vertices already joined by a geodesic edge lay ON that edge, a zero-width face that relax then recomputed inside out (seed 11 game 23) |
 | `junctionVoronoiCandidates(state, parsed)` (internal generator) | The last group of `candidateStrokeStream` for an enclosing move: subregion-highlight + Voronoi junction-graph route, then (self-loop) the Voronoi loop arcs re-run with the junction graph's clustered extra seeds. Absorbed the extra-seed loops that used to live in recreate.ts/main.ts (`candidateSelfLoopArcsWithSeeds` is no longer exported) |
 
@@ -502,6 +504,7 @@ pass exposed S_33+ folds that Collect's own per-row path hadn't been exercising)
 |---|---|
 | `buildTTree(rootEncs)` | The union of the T-Trees rooted at each typed left side (blank entries ignored): each built on its own (`buildSingleTTree`, internal) exactly as a single search would, then merged — a node once however many trees reach it (required if any tree requires it), edges deduped. Merging finished trees, not one shared worklist, keeps it exactly the union (the bypass-witness choice is greedy on what's already in the tree). `TTreeGraph.rootIds` lists the roots in typed order |
 | `adjustedLivesOf(fullEnc)` | Life count of a full encoding, adjusted the way the T-Tree pane displays it |
+| `leftSideLivesOf(fullEnc)` | A position's left-side lives (the engine's `leftSideLives2()/2`): the plain token-life sum of its `canonFull` form. What a T-Tree node's `lives` is. NOT `analyze()`'s `lives`, which counts a DisaPoint / Split point differently (differs on ~12% of the old snapshot's positions) |
 | `buildTTreeNeighbors(graph)` | Adjacency map (`nodeId → neighbor nodeIds`) over a built `TTreeGraph` |
 | `layoutTTree(graph)` | Compute 2D layout positions (`TTreeLayout`) for every node in the graph |
 | `toLatexMath(text)` | Render an encoding/genome string as LaTeX math for the paper-export path |
@@ -551,6 +554,12 @@ sort by max remaining moves, then printed tuple order (`compareRows` / `compareT
 subpositions, regions, boundaries first, boundaries by numeric value in base-36 digits); children
 by nimber, then tuple order. Sum XORs and per-parent mex are re-checked against the engine, and
 printed-alike members or children disagreeing on a nimber also flag the cell (`(!)` in LaTeX).
+
+## `src/ui/html.ts` — HTML escaping
+
+| Function | Description |
+|---|---|
+| `escapeHtml(s)` | Escape text for HTML/SVG markup (element content and double-quoted attributes); the one escaper for `main.ts`, Collect, Genomes and the T-Tree SVG |
 
 ## `src/ui/saveFile.ts` — Save-as dialog and CSV helper
 
@@ -620,7 +629,7 @@ Everything else is internal (this file has grown substantially since the DisaPoi
 |---|---|
 | `record(result)` | Cache a full `AnalysisOk` result keyed by canonical encoding |
 | `recordEdge(parentCanon, childCanon)` | Record a parent→child edge in the cache's graph |
-| `loadMasterSeed(url?)` | Fetch and seed the cache from a precomputed `master_meta.json` |
+| `getMeta(canon)` / `getQuickMeta(repEnc)` | Light metadata for a position: the real cache first, then the master seed (`master_meta.json` / `master_meta_quick.json`), which `seedEntries` fetches the first time its store is read and keeps in its OWN object — the exact seed (~230,000 entries) must never be copied into the persisted `meta`, which is written to localStorage whole on every flush |
 | `getFull(canon)` | Look up a cached full `AnalysisOk` by canonical encoding |
 | `getMeta(canon)` | Look up cached `LightMeta` (cheaper partial info) by canonical encoding |
 | `getParents(canon)` | Look up cached parent canonical encodings for a position |
@@ -720,7 +729,6 @@ Sentinels: `UNKNOWN_VALUE`, `GEN_SRC` (token generated by the move, no parent), 
 |---|---|
 | `OccIdAllocator` (class) | Allocates fresh, stable occurrence IDs (`OccId`) for tokens across moves |
 | `seedFreshGame(spotVertexIds, alloc)` | Build an initial `OccurrenceMap` for a brand-new game |
-| `seedFromGeometry(state, alloc)` | Build (or rebuild) an `OccurrenceMap` from the current geometric `GameState`, or null if it can't be matched |
 | `carryForward(...)` | Carry occurrence IDs forward across a move, tagging the newly generated token |
 | `tokenLocsForVertex(map, vid)` | Look up the `TokenLoc`s for a given vertex in the map |
 | `regionBoundaryCount(map, component, region)` | Count boundary occurrences of a region within a component |
@@ -763,7 +771,6 @@ Key types: `TokenLoc`, `LiveMoveResolved`.
 | `.reset(spotVertexIds)` | Reset tracking state for a new game |
 | `.onMoveSettled(...)` | Called after a move settles; runs the engine check and updates status |
 | `.markDesynced()` | Force status to `'desynced'` (engine/geometry can no longer be compared) |
-| `.seedFromState(state)` | (Re-)seed the occurrence map from a geometric state; returns success |
 
 Notable private helper: `enumerateDescriptors` (candidate move descriptors to try against
 the engine when resolving a geometric move).
@@ -829,7 +836,7 @@ persistent variation list rendered by `render()`/`renderDetail()`.
 | Export | Description |
 |---|---|
 | `moveLog` (array) | Recorded move entries (each has snapshot of regions before/after + move details) |
-| `beginTrace()` | Reset the active trace buffer for a new move |
+| `beginTrace()` / `isTracing()` | Start the trace buffer of a recorded move / whether one is being applied (`trace()` drops its line otherwise, and callers skip building trace text) |
 | `trace(msg)` | Append a line to the active trace |
 | `snapshotRegions(state)` | Serialize all living regions to a plain object for the log |
 | `snapshotGraph(state, encoding)` | Serialize the full graph (vertices/edges + encoding) for the log |
@@ -844,16 +851,6 @@ Key types: `RegionSnapshot`, `GraphSnapshot`, `MoveLogEntry`.
 | Export | Description |
 |---|---|
 | `DEBUG` | Central debug-flag object, live on `window.__sproutsDebug`: `recreate` (candidate diagnostics), `tracked` (tracked-check logging), `failNextCollapseGate` (test hook: the next surgery's encoding gate refuses, exercising main.ts's revert-and-disable path; clears itself) |
-
----
-
-## `src/dev/soundnessSweep.ts` — Engine/geometry soundness sweep
-
-| Function | Description |
-|---|---|
-| `runSoundnessSweep(opts)` | Play out random games and diff engine vs. geometry face sets at every step, collecting `SweepMismatch`es into a `SweepResult` |
-
-Key types: `SweepMismatch`, `SweepResult`.
 
 ---
 
@@ -874,7 +871,7 @@ Key internal functions (selected):
 - `sameEncodedPosition(a, b)` — Move Check's comparison: two `encodePosition` texts by WASM canon (the TS text isn't canonical)
 - `wireOverlay(overlay, closeBtn, onClose?)` / `wirePanel(name, init)` — every modal overlay's close button, backdrop click and Escape (`overlayClosers`); `wirePanel` adds the top-bar button for Collect / T-Tree / Genomes
 - `wireCharHover(el, infoOf)` / `renderCharSpans(el, text)` — encoding-bar hover highlight: one indexed span per character, mousemove looks up that character's vertex provenance (bottom bar, Position Browser live row, tracked panel)
-- `computeLiveEncodingDisplay(state, enc)` — encoding-bar text + per-character provenance (compact canon when it lines up, else the decompressed `trackedLayout`)
+- `computeLiveEncodingDisplay(state, enc, dec)` — encoding-bar text + per-character provenance (compact canon when it lines up, else the decompressed `trackedLayout`). The frame loop reaches it through `liveEncodingDisplay`, a memo keyed on both encodings' text + provenance and `canonReady()`, so its two WASM canonicalizations run only when the position changes; `renderCharSpans` likewise leaves the spans alone when they already spell the text
 - `clearManualPause()` / `endRecreate()` / `abortRecreate()` — leave a hand-drawn-move pause (hints, Voronoi overlay + path bar, banner) / leave Recreate mode (also drops the candidate preview, unpauses, re-enables input) / stop a running Recreate (resolves the pending pause or candidate preview as cancelled, then `endRecreate`); abort is called on New Game, Load, and opening Recreate
 - `scheduleTrackedCheck()` / `runPendingTrackedCheck()` — debounce and run the engine-vs-geometry check after a move
 - `resyncTrackedFromHistory()` — rebuild engine tracking state by replaying move history (after undo/load)
@@ -882,13 +879,16 @@ Key internal functions (selected):
 - `runRecreate(seq)` — replay a parsed Move Sequence into the current position
 - `promptManual(parsed, moveNum)` / `promptCandidates(parsed, moveNum)` / `verifyManualMove(v1, v2)` — manual (user-drawn) Recreate flow; `promptCandidates`' no-pause path is recreate.ts `synthesizeMove`, the same call the route scripts replay through
 - `firstLegalCandidate(parsed)` — the manual-pause blue hint arc (`proposedArc`): first candidate that crosses nothing. Enter force-commits it without token verification, and re-checks crossings first (the board may have moved)
-- `undoLast(recordRedo?)` / `redoLast()` / `pushHistorySnapshot()` — undo/redo stack
+- `undoLast(recordRedo?)` / `redoLast()` / `pushHistorySnapshot()` — undo/redo stack; both end in `afterHistoryJump()` (drop the running collapse, `resyncTracked()`, refresh turn/undo/move-sequence UI), and Load calls `resyncTracked()` too
+- `bindToggle(id, apply)` — wires a Debug/Math checkbox: `apply` gets the box's state at startup and on every change (which also wakes the frame loop), so a toggle variable can never disagree with its box
+- `worstVertexTilt()` — the live vertex nearest the back of the sphere and the axis that tips it forward; shared by `startRecenter` and the frame loop's recenter step
+- `PlannedStroke` — `{ v1, v2, stroke }`, the one type for a synthesized stroke (preview, caches, routed walk)
 - Save game: serializes, then `pickSaveTarget` (native Save As where available)
 - `commitStroke(v1, v2, stroke)` — commit a programmatic stroke exactly as live input does (snapshot, applyMove, warn if a new edge crosses, afterMoveCommitted); used by Enter force-commit and `__sprouts.commitMove` directly, and by Recreate and the Position Browser's double-click via `drawAndCommitStroke`
 - `drawAndCommitStroke(v1, v2, stroke, stillWanted?)` → `Promise<boolean>` — the drawn commit: the edge grows from `drawOriginVertex`'s end (350–1100 ms by arc length, eased) while all other animation holds (physics, collapses, pop bursts, drags; `edgeDraw` non-null), then commits via `commitStroke`. Red `pop` at the source as it starts, `unpop` at the destination (tracks the vertex) once it lands; neither blocks anything (`drawFx`, never frozen). Resolves false if another draw is running, `stillWanted()` goes false, `history.length` changed, or the stroke now crosses. Debug "Instant Draw" (`instantDraw`) commits immediately. Helpers: `stepEdgeDraw` (frame loop, dt clamped to 50 ms), `partialPath`, `cancelEdgeDraw` (undoLast / resetGame / loadGameState). `__sprouts.edgeDraw` exposes the in-flight draw.
-- `playTargetMove(target, stillWanted, walk?, timer?)` → `Promise<boolean>` — plays an engine child drawn in; shared by the PB double-click (`onConfirm`) and the computer player. Optional `RoutedWalk` (`routedWalk()` / `routedStrokeFor`) is the last resort: the background pass's allRoutedMoves phase run on demand and resumable across one position's children — covers moves `resolveMoveVertices` can't translate (e.g. InteriorPseudo joins like `[AB|AB]` → `N`) when no PB background pass ran.
+- `playTargetMove(target, stillWanted, walk?, timer?)` → `Promise<boolean>` — plays an engine child drawn in; shared by the PB double-click (`onConfirm`) and the computer player. Order: fresh candidate search (`synthesizeVerifiedMove(target, true)`), then the hovered stroke or `cachedStroke` (background-cache lookup only — the candidate search is deterministic on the held board, so it is never re-run), then the routed walk. Optional `RoutedWalk` (`routedWalk()` / `routedStrokeFor`) is the last resort: the background pass's allRoutedMoves phase run on demand and resumable across one position's children — covers moves `resolveMoveVertices` can't translate (e.g. InteriorPseudo joins like `[AB|AB]` → `N`) when no PB background pass ran.
 - Computer player (New Game dialog: None/Random/Smart, moves first/second; `computerMode`/`computerSide`): `turnChanged()` (replaces the bare `updateTurnIndicator()` at undo/redo/commit/load/reset) bumps `computerGen` and starts `runComputerTurn` when `computerToMove()`: settle `COMPUTER_SETTLE_MS` (2 s), wait out collapses/strokes/draws, `childrenWithMoves` → `computerMoveOrder` → `playTargetMove` until one commits; nothing draws → `computerStuck` (indicator says so, the human may draw it). `humanMayMove()` gates hand drawing (InputHandler `canDraw`) and PB confirm on the computer's turn. `userUndo`/`userRedo` step over the computer's move so the human lands on their own turn. Load and Recreate set the computer off (saves don't record it).
-- Computer Timing (Debug toggle `#computer-timing-checkbox`, readout `#computer-timing` bottom-right, clear of the wide PB panel and bottom bars): `runComputerTurn` always records a `PhaseTimer` (settle, wait, children, per tried child: choose incl. valuation, fresh/cached stroke search, routed walk, edge draw; valuation total); `timed(timer, label, fn, note?)` wraps one phase and counts the computer's own stroke trials. `strokeTrials` (every `tryStroke`) minus `backgroundTrials` (the PB background pass's) separates the two, since they interleave on the main thread. Shown + console-logged after each computer move (or when stuck) while the toggle is on. Note: a hidden preview pane stalls rAF, inflating `edge draw`.
+- Computer Timing (Debug toggle `#computer-timing-checkbox`, readout `#computer-timing` bottom-right, clear of the wide PB panel and bottom bars): `runComputerTurn` always records a `PhaseTimer` (settle, wait, children, per tried child: choose incl. valuation, fresh stroke search, cache lookup, routed walk, edge draw; valuation total); `timed(timer, label, fn, note?)` wraps one phase and counts the computer's own stroke trials. `strokeTrials` (every `tryStroke`) minus `backgroundTrials` (the PB background pass's) separates the two, since they interleave on the main thread. Shown + console-logged after each computer move (or when stuck) while the toggle is on. Note: a hidden preview pane stalls rAF, inflating `edge draw`.
 - Position Browser `onConfirm`: sets `confirmHold` (board frozen like a draw) and re-synthesizes with `synthesizeVerifiedMove(target, fresh=true)` (skips the background cache) so the line is routed against the points at click time, not hover time; falls back to the hover stroke, then the cache, only if nothing fresh verifies. Ignores clicks while a confirm/draw is in flight.
 - `updateMoveSeq()` / `moveSeqCopyText()` — Move Sequence bar (see memory `project_pb_panel_move_seq_bar.md`)
 - `loadGameState(save)` / `resetGame(spots)` — load a save / start a fresh game
@@ -923,6 +923,29 @@ genome classification, shared by the discovery/audit tools below), `double_crit_
 TSV parse/write plumbing for the three `audit_registry_*`/`verify_registry_shrink` tools),
 `genome_defs.hpp`/`.cpp` (loads the registry genomes — those with all-named T-genes — + `maxShift`/`maxFoldDepth` from
 `src/data/collectionElements.json` at runtime, via the engine's `collectionElementsJson()`).
+These four `.cpp` files are compiled once into the `stalks_tools` static library, which every tool
+links (`CMakeLists.txt`'s `stalks_tool()`; a new tool is one line in its `foreach` list). Small
+shared helpers live in `tool_util.hpp` (`csvQuote`, `csvField`), `alpha_genome.hpp` (`setStrBare`),
+`double_crit_genome.hpp` (`distinctSpecialTokens`) and, engine-side, `position.hpp`
+(`maxSubLives2`) and `specfile.hpp` (`specialCountOf`).
+
+Engine pieces shared across `stalks/src/` (check these before writing a second copy):
+- `labeled.hpp`/`.cpp` — the labeled working form (`Slot`/`LComp`, `toLabeled`, `fromLabeled`,
+  `emitBnd`, `cleanup`) used by both `moves.cpp` and `canon.cpp`. `cleanup`'s `specialsDie` flag is
+  the one difference between the two callers: a move kills an isolated special point, canonicalization
+  keeps it.
+- `moves.hpp` `forEachMove(d, fn, externals)` — THE move loop (enclosures, joins, Externals per live
+  component of a decompressed position), used by `GameGraph::build`, `WinSolver::expand`,
+  `childrenAllWithMoveTag` and `allMovesTrackedJson`; `moveTag(component, move)` builds the `MoveTag`.
+- `boundary.hpp` `canonicalRotationShifts` — least rotation plus every shift achieving it, in one pass.
+- `graph.hpp` `GameGraph::findCanonical` / `ensureCanonical` — lookup/build for input ALREADY in the
+  graph's identity form (no re-canonicalization); `find`/`ensure` still reduce first.
+- `packed_io.hpp` `putEdgeParts`/`getEdgeParts` and `topo_order.hpp` `dependencyOrder` — the edge
+  descriptor and node ordering shared by the `.sprout` and win-file writers/readers. (`specfile.cpp`
+  deliberately keeps its own byte-level code.)
+- `canon.cpp` prints a one-time `STALKS CANON WARNING` to stderr if a subposition ever has more than
+  16 orientation-symmetric regions (their orientations are then not searched) — re-evaluate that
+  limit if it is ever seen.
 
 Native data loading: `stalks/src/json.hpp`/`.cpp` is a minimal JSON parser; `collections.cpp`'s
 `collectionElementsJson()` reads `src/data/collectionElements.json` once per process (path baked in
@@ -954,6 +977,8 @@ like Z_2/Z_4).
 | `audit_registry_redundancy.cpp` | For every registered element, check whether its OWN registry entry ever actually fires during `quickCanon()`, or if some other rule already reduces it first (redundant) |
 | `audit_registry_necessity.cpp` | True leave-one-out audit: exclude one entry at a time and re-run `quickCanon()` — the correct successor to `audit_registry_redundancy.cpp`'s heuristic, which had a race-condition blind spot |
 | `verify_registry_shrink.cpp` | Regression check after editing the registry: every original element (removed or not) must still reduce to the same (rep, offset) it did pre-edit |
+| `audit_registry_unjustified.cpp` | Full leave-one-out sweep over every registered single-crit element: with its own entry excluded, is it still justified — either `resolvedGenomeName` still folds it to its own family, or it still passes `isYellowCandidate` for that family? Reports the ones that are not |
+| `dump_registry_for_ttree_check.cpp` | Dump every REGISTERED element as `lives	family	quickEnc	genome` rows (the TSV shape `find_yellow_candidates` writes), so `check_ttree_extras` can audit already-registered elements, not just new candidates |
 | `check_ttree_extras.cpp` | Whole-T-Tree cross-check of `isYellowCandidate` — verifies every required/bypass-witness descendant is clean, not just the root |
 | `audit_yellow_bases.cpp` | For every registered base (offset-0) rep, runs `isYellowCandidate` against every one of the 32 named families (all shifts) other than its own — looking for an already-registered family that secretly duplicates/bypasses into another. `isYellowCandidate` checks the `(R,D,{L},{Z})` head itself since the 2026-09-27 fix (before it, two families sharing a generic T-gene list gave false positives) |
 | `find_child_parents.cpp` | Given a target T-child, report which candidate parents actually reach it as a real T-child (traces a specific data-integrity issue back to its source) |
@@ -975,6 +1000,8 @@ like Z_2/Z_4).
 
 | Tool | Purpose |
 |---|---|
+| `win_solve.cpp` | Winnability solver CLI over `src/winnability.{hpp,cpp}` (`WinSolver`, `WinDB`): decides whether a start (`<spots>` or an encoding) is a win for the player to move WITHOUT valuing the whole tree — stops at the first nimber-0 child. Per minimal quick-canon position it knows either the nimber or a set of excluded values (`notNimber`, bit 0 = winnable); the one search is `decide(n, k)` "is the nimber exactly k?", with k > 0 asked only when a child is otherwise undecidable (an edge offset or a second unknown part). Child order: known nimbers, then known win/loss, then fewest lives of the largest minimal part. Open children are worked in BUDGETED ROUNDS (budget = new expansions; each child gets a small allowance, is suspended if it doesn't settle, allowance doubles per round; `Tri::Pending` propagates up; nothing is lost on suspension since child lists and facts live on the nodes) — depth-first commitment to one child was a disaster at 8-9 spots. `--seed <file>` (repeatable; a quick `.sprout` or an earlier win file), `--out <file>` writes the win file (magic `SPRW`, layout documented above `WinSolver::save`; nimber-0 nodes keep all children, winnable nodes one nimber-0 child; re-checked on load), `--seed-leaves` leaves seeded nodes without evidence, `--verify` checks every established value against an in-process exact `GameGraph`. Child generation is `GameGraph::build`'s own move loop + `quickCanon`; the engine is not modified. Shares the varint/5-bit packing with `.sprout` via `src/packed_io.{hpp,cpp}` |
+| `save_digest.cpp` | Content digest of `.sprout` saves (node set + each node's edge multiset, order-independent) — THE "did the save change?" check, since a save's bytes differ run to run (edges are written in node-address order). `save_digest <files>` prints `name mode nodes edges digest`; `--check <golden.txt> <dir>` re-digests and exits 1 on any difference; `--dump <out> <file>` writes sorted per-node lines for diffing. Golden list: `stalks/saves/rebuilt_2026-11-15/digests.txt` (2..5-spot; exact lines must never change, quick lines change with the registry). Regenerate saves with `STALKS_SAVE_MASTERS=<dir> STALKS_SAVE_MASTERS_MAX=5 stalks_tests`. Built on `scanSave` (savefile.hpp), the one streaming reader of the format, which `loadGraph` also uses |
 | `dump_master_meta.cpp` | Merge exact + quick-mode `.sprout` master saves into the two JSON files that seed `positionCache`'s meta store at startup |
 | `dump_token_life.cpp` | Emit `token_life.generated.json` (plain-token → life value) — single source of truth for `ttree.ts`'s `TOKEN_LIFE` table |
 | `dump_child_nimbers.cpp` | CSV of every minimal node's nimber + per-nimber child counts, for a given spot count |
@@ -994,6 +1021,7 @@ like Z_2/Z_4).
 | Tool | Purpose |
 |---|---|
 | `region_frequency.cpp` | Tally how often each distinct region shape occurs across the single-subposition quick-canon game tree |
+| `rep_min_spots.cpp` | Smallest n at which each collection's REP would be matched as if it were a registered element (a candidate `repMinSpots`), scanning `<dir>/<n>_spot_master_exact.sprout` for n=2..maxN with `candidateLeftSideKeys` + `setCandidateObserver` (collections.cpp) around `quickCanon`, so chunks exposed by earlier swaps count. Also re-derives every element's minSpots as a check against the JSON. `rep_min_spots <savesDir> <maxN> [out.tsv]` |
 | `quick_reduction_counts.cpp` | Count how many times each registered collection member actually fires as the applied `quickCanon` reduction ("mileage" per family) |
 | `winning_tree.cpp` | Build the winning-game-tree view (N-positions keep only winning-move edges) over the exact or quick-canon graph |
 | `query_position.cpp` | Ad-hoc: analyze one position encoding and dump its children |
@@ -1016,7 +1044,6 @@ never hand-edit a `.generated.hpp` or JSON marked generated.
 | `checkGeneratedHeaders.cjs` | CI-style check: fails if any generated file above is stale relative to its JSON source; wired into `npm run build` |
 | `refreshGenomes.cjs` | Recompute every collection's genome from its rep via `stalks/build/genome_for_reps.exe` and rewrite it in `collectionElements.json` (`node scripts/refreshGenomes.cjs [exe] [--check]`; `--check` only reports differences). Rebuild the native tools first after any registry change, then `npm run gen:headers` |
 | `renameGenomes.cjs` | Rename Advanced Collections/genome families across both JSON sources and regenerate everything derived from them in one pass (`node scripts/renameGenomes.cjs <mapping.json> [--dry-run] [--skip-native]`) — built as a standing tool since family renames have happened multiple times (see `project_advanced_collections.md`, `project_genome_renaming_tool.md`) |
-| `filterLives.cjs` | Quick filter pass over `master_meta.json` for encodings with life count 5-7 containing a DisaPoint — pure-JS port, no WASM needed |
 
 ## `scripts/route/*.ts` — Stroke-synthesis test tools (Node; bundle with esbuild from the repo root)
 
@@ -1028,5 +1055,5 @@ never hand-edit a `.generated.hpp` or JSON marked generated.
 | `recreateReplay.ts` | Headless Recreate (same candidateStrokes→strokeReproduces→applyMove→relax loop as `runRecreate`); on a step with no reproducing stroke prints the code every candidate produces. Env: `TRACE=<move>` (which smoothing phase first creates a crossing), `SAVE=<file>` (per-move canon vs the save's own history), `REGIONS=<move>`, `NORELAX=1` |
 | `failDiag.ts` | Dumps one `failureSaves/*.json` position, flags each undrawable child `TWIN`/`NON-TWIN` (DisaPoint twin = a drawable child shares its compact canon), and per-spec router failures. Env: `MESH=<region id>` (seed counts per corner), `ENDS=1`, `DECOMP=1` (analyze the decompressed text like the app) |
 | `saveMoveCodes.ts` | Re-derives each saved move's code (both self-loop faces) from a save's history — shows when a recorded token no longer matches its own move |
-| `failureSaves.ts` | Plays random games and writes a loadable save (with undo history) for every position where some engine child can't be drawn, tested exactly as Load rebuilds it, plus `REPORT.md` listing the failing children, the hover's endpoint translation, what strokes between those endpoints produce instead, and whether Recreate replays the game's own labelled (`nL:`) move sequence. Saves store labelled codes, as live play does. Args `[games=25] [maxSpots=7] [seeds=4,5] [outDir=failureSaves]`; files are named `fail-s<seed>-g<game>-m<move>.json` |
+| `failureSaves.ts` | Test cases for moves the app can't draw. Plays random games and, for every position (tested exactly as Load rebuilds it) where some engine child is out of reach, writes a loadable save (with undo history), an entry in `cases.json` and a section of `REPORT.md`. Each child is judged two ways: `candidates` (its own `candidateStrokeStream`: reached / unreached / untranslated / illegal-endpoints) and `anyRouterReading` (`allRoutedMoves`, the Position Browser's background pass); it is UNDRAWABLE in the app when both fail. `REPORT.md` adds the hover's endpoint translation, what strokes between those endpoints produce instead, and whether Recreate replays the game's own labelled (`nL:`) sequence. Args `[games=25] [maxSpots=7] [seeds=4,5] [outDir=failureSaves]`; files are named `fail-s<seed>-g<game>-m<move>.json`. `check [dir]` re-judges every recorded child against the current code and prints what changed (FIXED / WORSE / changed) — the regression test for router and translation fixes |
 | `recreateSweep.ts` | Record/replay sweep: random router-played games, each move code recorded as live play does (`LABELS=1` for labelled codes), replayed through Recreate's `synthesizeMove`, comparing the CANON after every move (a token can match while the position diverges). Per-game faithful / DIVERGED / stuck + move kind; `SHOW=1` regions at the first divergence, `DUMP=g:m` move-region analysis, `SAVE_DIR=<dir>` writes each unfaithful game as a loadable save (plus a `-before.json` of the position before the failing move); saves always store labelled codes, whatever `LABELS` replays. Args `<games> <maxSpots> <seed>`. Tallies from two code versions only compare like-for-like when the played games match — a change to the router-move crossing filter changes every later game; cross-replay the saved games through both versions instead |

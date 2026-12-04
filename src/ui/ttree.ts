@@ -25,6 +25,7 @@ import {
 import { paperDisplay } from './collect';
 import { buildTTreeNimberCsv, buildTTreeTablesLatex } from './ttreeExport';
 import { pickSaveTarget } from './saveFile';
+import { escapeHtml } from './html';
 
 let wired = false;
 let lastGraph: TTreeGraph | null = null;
@@ -356,10 +357,6 @@ function buildPathSpec(a: Pt, b: Pt, blockers: Rect[], bowLeft: boolean): PathSp
   return { kind: 'cubic', a, c1: { x: bx, y: top }, c2: { x: bx, y: bottom }, b };
 }
 
-function escapeXml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 /** The four T-Tree edge kinds' shared styling, keyed once so the SVG pane and the TikZ exporter
  * (buildTikzExport, below) can never drift apart on what a "required"/"bypassed"/"resolve"/"extra"
  * edge looks like -- each renderer only picks its own `svgMarker` or `tikzStyle` field out of the
@@ -556,7 +553,7 @@ function renderSvg(graph: TTreeGraph, layout: TTreeLayout): string {
       const ty = y + h / 2 + (lines.length === 1 ? 5 : i === 0 ? -3 : 15);
       const cls = i === 0 ? 'font-size:13px;fill:#1a1a1a' : 'font-size:12px;fill:#555';
       parts.push(
-        `<text x="${x + w / 2}" y="${ty}" text-anchor="middle" style="${cls};font-family:inherit">${escapeXml(line)}</text>`,
+        `<text x="${x + w / 2}" y="${ty}" text-anchor="middle" style="${cls};font-family:inherit">${escapeHtml(line)}</text>`,
       );
     });
   }
@@ -711,8 +708,8 @@ function renderGenomePanel(): void {
       const g = root.genome;
       const rows: [string, string][] = [['R', fmtNimber(g.R)], ['D', fmtNimber(g.D)], ['L', fmtSet(g.L)], ['Z', fmtSet(g.Z)]];
       return `
-    <div class="ttree-genome-enc">${escapeXml(nodeLabel(root)[0])}</div>
-    ${root.name ? `<div class="ttree-genome-name">${escapeXml(root.name)}</div>` : ''}
+    <div class="ttree-genome-enc">${escapeHtml(nodeLabel(root)[0])}</div>
+    ${root.name ? `<div class="ttree-genome-name">${escapeHtml(root.name)}</div>` : ''}
     <table class="collect-code-table">
       <colgroup><col style="width: 50px" /><col /></colgroup>
       <tr><th>Move</th><th>Genome</th></tr>

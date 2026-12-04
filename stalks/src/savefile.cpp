@@ -3,6 +3,8 @@
 #include "canon.hpp"
 #include "collections.hpp"
 #include "encoding.hpp"
+#include "packed_io.hpp"
+#include "topo_order.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -19,125 +21,6 @@ namespace {
 
 constexpr char kMagic[4] = {'S', 'P', 'R', 'T'};
 constexpr std::uint8_t kVersion = 1;
-
-// --- LEB128 unsigned varints + length-prefixed strings ---
-
-void putVarint(std::ostream& out, std::uint64_t v) {
-    do {
-        std::uint8_t b = static_cast<std::uint8_t>(v & 0x7F);
-        v >>= 7;
-        if (v)
-            b |= 0x80;
-        out.put(static_cast<char>(b));
-    } while (v);
-}
-
-void putByte(std::ostream& out, std::uint8_t b) { out.put(static_cast<char>(b)); }
-
-std::uint8_t getByte(std::istream& in) {
-    const int c = in.get();
-    if (c == std::char_traits<char>::eof())
-        throw std::runtime_error("savefile: unexpected end of stream");
-    return static_cast<std::uint8_t>(c);
-}
-
-std::uint64_t getVarint(std::istream& in) {
-    std::uint64_t v = 0;
-    int shift = 0;
-    for (;;) {
-        const std::uint8_t b = getByte(in);
-        v |= static_cast<std::uint64_t>(b & 0x7F) << shift;
-        if (!(b & 0x80))
-            return v;
-        shift += 7;
-        if (shift >= 64)
-            throw std::runtime_error("savefile: varint too long");
-    }
-}
-
-// --- 5-bit encoding alphabet ---
-//
-// A single minimal-node encoding uses only: digits 0-9, the two separators '|' and ',', and the
-// membrane letters. That is 12 fixed symbols; the remaining 20 codes cover letters A..T, so a
-// component may carry up to 20 distinct membranes (letters come in pairs => ~10 spots) before it
-// no longer fits 5 bits. Every char therefore packs into 5 bits and each node's encoding is stored
-// as a varint length + ceil(5*len/8) packed bytes. A 21st membrane letter (U+, i.e. a >20-membrane
-// component) cannot be represented and the whole save is rejected -- these positions are far beyond
-// what is analyzed today and want a different, wider scheme anyway.
-constexpr char kAlphabet[32] = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '|', ',',
-                                'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L',
-                                'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T'};
-
-// Char -> 5-bit code, or -1 if the char is outside the packable alphabet.
-int codeOf(char ch) {
-    if (ch >= '0' && ch <= '9')
-        return ch - '0';
-    if (ch == '|')
-        return 10;
-    if (ch == ',')
-        return 11;
-    if (ch >= 'A' && ch <= 'T')
-        return 12 + (ch - 'A');
-    return -1;
-}
-
-char charOf(int code) { return kAlphabet[code & 0x1F]; }
-
-// Special-point tokens (ALPHA and future symbols) encode as lowercase 'a'-'j' (see
-// tokens.hpp::tokenChar), which the 5-bit alphabet below has no code for. Positions containing
-// them are explicitly deferred to a separate save format (not yet designed/implemented) rather
-// than being widened into this one -- special points are analysis-input-only and never appear in
-// a real n-spot game tree, so nothing needs this today.
-bool containsSpecialPoint(const std::string& s) {
-    return std::any_of(s.begin(), s.end(), [](char ch) { return ch >= 'a' && ch <= 'j'; });
-}
-
-// varint length, then the chars packed 5 bits each (little-endian bit order), byte-aligned per
-// string (<1 byte of padding per node -- negligible vs. the size the packing saves).
-void putPackedString(std::ostream& out, const std::string& s) {
-    if (containsSpecialPoint(s))
-        throw std::runtime_error(
-            "savefile: positions containing special-point tokens (alpha, ...) use a deferred "
-            "save format that is not yet implemented");
-    putVarint(out, s.size());
-    std::uint32_t acc = 0;
-    int nbits = 0;
-    for (char ch : s) {
-        const int code = codeOf(ch);
-        if (code < 0)
-            throw std::runtime_error(
-                std::string("savefile: character '") + ch +
-                "' is outside the 5-bit alphabet -- this position has more than 20 membranes in "
-                "one component and cannot be saved");
-        acc |= static_cast<std::uint32_t>(code) << nbits;
-        nbits += 5;
-        while (nbits >= 8) {
-            out.put(static_cast<char>(acc & 0xFF));
-            acc >>= 8;
-            nbits -= 8;
-        }
-    }
-    if (nbits > 0)
-        out.put(static_cast<char>(acc & 0xFF));
-}
-
-std::string getPackedString(std::istream& in) {
-    const std::uint64_t len = getVarint(in);
-    std::string s;
-    s.reserve(static_cast<std::size_t>(len));
-    std::uint32_t acc = 0;
-    int nbits = 0;
-    for (std::uint64_t i = 0; i < len; ++i) {
-        while (nbits < 5) {
-            acc |= static_cast<std::uint32_t>(getByte(in)) << nbits;
-            nbits += 8;
-        }
-        s.push_back(charOf(static_cast<int>(acc & 0x1F)));
-        acc >>= 5;
-        nbits -= 5;
-    }
-    return s;
-}
 
 // Total lives of a stored minimal node, from its encoding (parsed once per node at save time).
 // Used only to order nodes; the exact value is irrelevant, only that a child's is strictly smaller.
@@ -182,8 +65,7 @@ std::size_t writeMinimal(const GameGraph& g, std::vector<const Node*> mins, std:
     // repair into a true topological order (every edge's components before the node). Lives alone
     // is not enough: a registry rewrite can send a child edge to a representative with EQUAL lives
     // (e.g. "2AB|2,4,AB" -> "2,233", both 12), which the tie-break could place after its parent.
-    // The repair is a DFS in sorted order that emits components first, so it leaves an
-    // already-valid order untouched.
+    // The repair (dependencyOrder) leaves an already-valid order untouched.
     std::vector<int> lives(mins.size());
     for (std::size_t i = 0; i < mins.size(); ++i)
         lives[i] = livesOf(mins[i]->enc);
@@ -201,23 +83,13 @@ std::size_t writeMinimal(const GameGraph& g, std::vector<const Node*> mins, std:
     slotOf.reserve(mins.size() * 2);
     for (std::size_t i = 0; i < mins.size(); ++i)
         slotOf.emplace(mins[i], i);
-    std::vector<std::size_t> order;
-    order.reserve(mins.size());
-    std::vector<char> state(mins.size(), 0);  // 0 = unvisited, 1 = on DFS stack, 2 = emitted
-    std::function<void(std::size_t)> visit = [&](std::size_t slot) {
-        if (state[slot] == 2)
-            return;
-        if (state[slot] == 1)
-            throw std::runtime_error("savefile: cycle among minimal nodes");
-        state[slot] = 1;
+    const std::vector<std::size_t> order = dependencyOrder(sorted, [&](std::size_t slot) {
+        std::vector<std::size_t> deps;
         for (const Node::Edge& e : mins[slot]->edges)
             for (const Node* comp : childComponents(e.node))
-                visit(slotOf.at(comp));
-        state[slot] = 2;
-        order.push_back(slot);
-    };
-    for (std::size_t slot : sorted)
-        visit(slot);
+                deps.push_back(slotOf.at(comp));
+        return deps;
+    });
 
     std::unordered_map<const Node*, std::size_t> indexOf;
     indexOf.reserve(mins.size() * 2);
@@ -236,21 +108,12 @@ std::size_t writeMinimal(const GameGraph& g, std::vector<const Node*> mins, std:
         putPackedString(out, n->enc);
         putVarint(out, n->edges.size());
         for (std::size_t c = 0; c < n->edges.size(); ++c) {
-            const std::vector<const Node*> comps = childComponents(n->edges[c].node);
-            // Edge descriptor, parity-tagged so the common single-component child needs no separate
-            // count byte: even value = one component, holding (delta << 1); odd value = a sum child,
-            // holding (compCount << 1 | 1) followed by compCount deltas. A sum always has >= 2 parts,
-            // so an odd descriptor never collides with a (>= 2, even) single-child delta.
-            if (comps.size() == 1) {
-                const std::size_t ci = indexOf.at(comps[0]);  // < rank (topologically earlier)
-                putVarint(out, (rank - ci) << 1);
-            } else {
-                putVarint(out, (comps.size() << 1) | 1);
-                for (const Node* comp : comps)
-                    putVarint(out, rank - indexOf.at(comp));
-            }
+            std::vector<std::size_t> parts;  // each < rank (topologically earlier)
+            for (const Node* comp : childComponents(n->edges[c].node))
+                parts.push_back(indexOf.at(comp));
+            putEdgeParts(out, rank, parts);
             if (quick)
-                putByte(out, static_cast<std::uint8_t>(n->childOffset(c) & 1));
+                putByte(out, static_cast<std::uint8_t>(n->childOffset(c) & 3));
         }
     }
     return mins.size();
@@ -284,62 +147,53 @@ std::size_t saveSubgraphToFile(const GameGraph& g, const Node* root, const std::
     return saveSubgraph(g, root, out);
 }
 
-SolvedDB loadGraph(std::istream& in) {
+GameGraph::Mode scanSave(std::istream& in,
+                         const std::function<void(std::size_t, const SaveNode&)>& onNode) {
     char magic[4];
     if (!in.read(magic, sizeof(magic)) || std::memcmp(magic, kMagic, sizeof(magic)) != 0)
         throw std::runtime_error("savefile: bad magic");
     const std::uint8_t version = getByte(in);
     if (version != kVersion)
         throw std::runtime_error("savefile: unsupported version");
-    const std::uint8_t modeByte = getByte(in);
-    const bool quick = (modeByte == 1);
-
-    SolvedDB db;
-    db.mode_ = quick ? GameGraph::Mode::Quick : GameGraph::Mode::Exact;
+    const bool quick = (getByte(in) == 1);
 
     const std::uint64_t count = getVarint(in);
-    db.entries_.reserve(static_cast<std::size_t>(count));
-    db.index_.reserve(static_cast<std::size_t>(count) * 2);
-
+    SaveNode node;
     for (std::uint64_t i = 0; i < count; ++i) {
-        std::string enc = getPackedString(in);
+        node.enc = getPackedString(in);
+        node.edges.clear();
         const std::uint64_t childCount = getVarint(in);
+        for (std::uint64_t c = 0; c < childCount; ++c) {
+            SaveEdge e;
+            e.parts = getEdgeParts(in, static_cast<std::size_t>(i));
+            if (quick)
+                e.offset = getByte(in) & 3;
+            node.edges.push_back(std::move(e));
+        }
+        onNode(static_cast<std::size_t>(i), node);
+    }
+    return quick ? GameGraph::Mode::Quick : GameGraph::Mode::Exact;
+}
 
+SolvedDB loadGraph(std::istream& in) {
+    SolvedDB db;
+    db.mode_ = scanSave(in, [&](std::size_t i, const SaveNode& node) {
         // Recompute this node's value from its edges: mex over child nimbers, 1 + best move bounds.
         std::set<int> vals;
         int minChild = 0, maxChild = 0;
         bool haveChild = false;
-        auto applyDelta = [&](std::uint64_t delta, int& nim, int& mn, int& mx) {
-            if (delta == 0 || delta > i)
-                throw std::runtime_error("savefile: child index out of range");
-            const SolvedDB::Value& cv = db.entries_[static_cast<std::size_t>(i - delta)].val;
-            nim ^= cv.nimber;
-            mn += cv.minMoves;
-            mx += cv.maxMoves;
-        };
-        for (std::uint64_t c = 0; c < childCount; ++c) {
-            // Parity-tagged edge descriptor (see the writer): even => one component whose delta is
-            // desc >> 1; odd => a sum child of (desc >> 1) components, each a following delta varint.
-            const std::uint64_t desc = getVarint(in);
-            int nim = 0, mn = 0, mx = 0;  // the child value: XOR nimbers, sum move bounds
-            if ((desc & 1) == 0) {
-                applyDelta(desc >> 1, nim, mn, mx);
-            } else {
-                const std::uint64_t compCount = desc >> 1;
-                for (std::uint64_t k = 0; k < compCount; ++k)
-                    applyDelta(getVarint(in), nim, mn, mx);
+        for (const SaveEdge& e : node.edges) {
+            int nim = e.offset, mn = 0, mx = 0;  // the child value: XOR nimbers, sum move bounds
+            for (std::size_t p : e.parts) {
+                const SolvedDB::Value& cv = db.entries_[p].val;
+                nim ^= cv.nimber;
+                mn += cv.minMoves;
+                mx += cv.maxMoves;
             }
-            if (quick)
-                nim ^= (getByte(in) & 1);
             vals.insert(nim);
-            if (!haveChild) {
-                minChild = mn;
-                maxChild = mx;
-                haveChild = true;
-            } else {
-                minChild = std::min(minChild, mn);
-                maxChild = std::max(maxChild, mx);
-            }
+            minChild = haveChild ? std::min(minChild, mn) : mn;
+            maxChild = haveChild ? std::max(maxChild, mx) : mx;
+            haveChild = true;
         }
 
         SolvedDB::Value v;
@@ -352,9 +206,9 @@ SolvedDB loadGraph(std::istream& in) {
             v.maxMoves = 1 + maxChild;
         }  // else terminal: 0/0/0
 
-        db.index_.emplace(enc, static_cast<std::size_t>(i));
-        db.entries_.push_back(SolvedDB::Entry{std::move(enc), v});
-    }
+        db.index_.emplace(node.enc, i);
+        db.entries_.push_back(SolvedDB::Entry{node.enc, v});
+    });
     return db;
 }
 

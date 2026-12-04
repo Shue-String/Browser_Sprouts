@@ -26,11 +26,10 @@
  */
 import { GEN_SRC, type PosSrc } from './stalks';
 import type { TokenLoc } from './moveTranslation';
-import { trackedLayout } from '../model/encoding';
-import type { GameState, VertexId } from '../model/types';
+import type { VertexId } from '../model/types';
 
 /** Opaque per-occurrence handle stamped into the engine `src` channel. Non-negative (GEN_SRC=-2,
- *  UNTRACKED=-1 are reserved), so it never collides with the sentinels. */
+ *  -1 "untracked" are reserved), so it never collides with the sentinels. */
 export type OccId = number;
 
 /**
@@ -45,12 +44,8 @@ export interface OccurrenceMap {
   posSrc: PosSrc;
   /** OccId -> the live vertex that token belongs to. */
   vertexOf: Map<OccId, VertexId>;
-  /** OccId -> the parent OccId it descended from, or GEN_SRC for a generated token. */
-  parentOf: Map<OccId, OccId>;
   /** VertexId -> the token locations it owns (one per occurrence). */
   locsOf: Map<VertexId, TokenLoc[]>;
-  /** TokenLoc (as `${c}.${r}.${b}.${k}`) -> OccId, for reverse lookup. */
-  occAt: Map<string, OccId>;
 }
 
 /** Allocates monotonically-increasing non-negative OccIds across a game's whole move sequence. */
@@ -61,26 +56,21 @@ export class OccIdAllocator {
   }
 }
 
-const locKey = (c: number, r: number, b: number, k: number) => `${c}.${r}.${b}.${k}`;
-
 /**
- * Build the bookkeeping (vertexOf/locsOf/occAt) for a posSrc already stamped with OccIds, given the
+ * Build the bookkeeping (vertexOf/locsOf) for a posSrc already stamped with OccIds, given the
  * vertex behind each OccId. Shared by seeding and carry-forward.
  */
 function indexPosSrc(
   enc: string,
   posSrc: PosSrc,
   vertexOf: Map<OccId, VertexId>,
-  parentOf: Map<OccId, OccId>,
 ): OccurrenceMap {
   const locsOf = new Map<VertexId, TokenLoc[]>();
-  const occAt = new Map<string, OccId>();
   for (let c = 0; c < posSrc.length; c++) {
     for (let r = 0; r < posSrc[c].length; r++) {
       for (let b = 0; b < posSrc[c][r].length; b++) {
         for (let k = 0; k < posSrc[c][r][b].length; k++) {
           const occ = posSrc[c][r][b][k];
-          occAt.set(locKey(c, r, b, k), occ);
           const vid = vertexOf.get(occ);
           if (vid === undefined) continue; // GEN with no vertex yet shouldn't happen post-resolve
           const loc: TokenLoc = { component: c, region: r, boundary: b, token: k };
@@ -89,7 +79,7 @@ function indexPosSrc(
       }
     }
   }
-  return { enc, posSrc, vertexOf, parentOf, locsOf, occAt };
+  return { enc, posSrc, vertexOf, locsOf };
 }
 
 /**
@@ -101,57 +91,14 @@ export function seedFreshGame(spotVertexIds: VertexId[], alloc: OccIdAllocator):
   const enc = spotVertexIds.map(() => '0').join(',');
   const boundaries: number[][] = [];
   const vertexOf = new Map<OccId, VertexId>();
-  const parentOf = new Map<OccId, OccId>();
   for (const vid of spotVertexIds) {
     const occ = alloc.alloc();
     vertexOf.set(occ, vid);
-    parentOf.set(occ, GEN_SRC); // no parent — original spots
     boundaries.push([occ]);
   }
   // One component (index 0), one region (index 0), with `boundaries` each a single spot token.
   const posSrc: PosSrc = [[boundaries]];
-  return indexPosSrc(enc, posSrc, vertexOf, parentOf);
-}
-
-/**
- * Seed the map from ANY current live state (Catch-D for LOAD) — not just a fresh n-spot game, using
- * the same engine pipeline the Position Browser's hover-over canon row (M6, 2026-07-16) already
- * relies on: `encodePositionDecompressed` gives a valid (not necessarily canonical) decompressed
- * encoding with per-char vertex provenance; `canonicalizeTrackedProvenanceSync` canonicalizes it and
- * traces every canonical output token back to the input token it descends from — no move history
- * required. Returns null if the WASM module isn't loaded yet or canonicalization fails; the caller
- * should fall back to `markDesynced()` in that case (same fallback shape as `canonSync` elsewhere).
- */
-export function seedFromGeometry(state: GameState, alloc: OccIdAllocator): OccurrenceMap | null {
-  // The live position's canonical spelling with every token traced to its vertex (trackedLayout),
-  // mirrored into posSrc's nested [component][region][boundary][token] shape, minting a fresh OccId
-  // per token.
-  const layout = trackedLayout(state);
-  if (!layout) return null;
-  const vertexOf = new Map<OccId, VertexId>();
-  const parentOf = new Map<OccId, OccId>();
-  const posSrc: PosSrc = [];
-  for (const comp of layout.comps) {
-    const regions: number[][][] = [];
-    for (const region of comp.regions) {
-      const boundaries: number[][] = [];
-      for (const boundary of region) {
-        const tokens: number[] = [];
-        for (const info of boundary) {
-          const vid = info?.vertexIds[0];
-          if (vid === undefined) return null; // shouldn't happen; caller falls back to markDesynced
-          const occ = alloc.alloc();
-          vertexOf.set(occ, vid);
-          parentOf.set(occ, GEN_SRC); // seeded fresh — no parent
-          tokens.push(occ);
-        }
-        boundaries.push(tokens);
-      }
-      regions.push(boundaries);
-    }
-    posSrc.push(regions);
-  }
-  return indexPosSrc(layout.enc, posSrc, vertexOf, parentOf);
+  return indexPosSrc(enc, posSrc, vertexOf);
 }
 
 /**
@@ -159,8 +106,7 @@ export function seedFromGeometry(state: GameState, alloc: OccIdAllocator): Occur
  * parent.posSrc, move): its `src` channel holds, per child token, the PARENT OccId it descended
  * from (or GEN_SRC for a token the move generated — the new midpoint vertex). Fresh child OccIds are
  * minted for every child token so the returned map can seed the NEXT move; each records the vertex
- * it belongs to (the parent occurrence's vertex, or `midpointVertexId` for a generated token) and
- * the parent OccId it came from.
+ * it belongs to (the parent occurrence's vertex, or `midpointVertexId` for a generated token).
  */
 export function carryForward(
   parent: OccurrenceMap,
@@ -169,7 +115,6 @@ export function carryForward(
   alloc: OccIdAllocator,
 ): OccurrenceMap {
   const vertexOf = new Map<OccId, VertexId>();
-  const parentOf = new Map<OccId, OccId>();
   const childSrc = child.src;
   const newPosSrc: PosSrc = childSrc.map(comp =>
     comp.map(region =>
@@ -184,13 +129,12 @@ export function carryForward(
             );
           }
           vertexOf.set(childOcc, vid);
-          parentOf.set(childOcc, parentOcc);
           return childOcc;
         }),
       ),
     ),
   );
-  return indexPosSrc(child.enc, newPosSrc, vertexOf, parentOf);
+  return indexPosSrc(child.enc, newPosSrc, vertexOf);
 }
 
 /**

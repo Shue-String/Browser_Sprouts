@@ -72,4 +72,8 @@ struct Position {
     Position decompressed() const;
 };
 
+// Doubled lives of the largest component -- the size the analysis gates are measured against (a
+// position's cost is driven by its largest minimal subposition, not the sum).
+int maxSubLives2(const Position& p);
+
 } // namespace stalks

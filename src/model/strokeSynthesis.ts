@@ -15,11 +15,11 @@
 
 import type { GameState, VertexId, EdgeId } from './types';
 import type { SpherePoint } from '../math/sphere';
-import { normalize, slerp, sphereCentroid, dot, cross, add, scale, tangentFrame, polylinesProperlyCross, sphereAngle, chord2 } from '../math/sphere';
+import { normalize, slerp, dot, cross, add, scale, tangentFrame, polylinesProperlyCross, sphereAngle, chord2 } from '../math/sphere';
 import { distanceToArc, nearestOnArc } from './smoothGeometry';
 import { strokeMidIndex } from './moves';
 import type { ResolvedMove } from './moveCodeParse';
-import { compWithBoth, inBrackets } from './moveCode';
+import { inBrackets } from './moveCode';
 import { buildSubregionHighlight } from './subregionHighlight';
 import { buildVoronoiGraph } from './voronoiGraph';
 import { computeJunctionVoronoiPath } from './voronoiJunctionPath';
@@ -69,7 +69,6 @@ function* rawCandidateStream(state: GameState, parsed: ResolvedMove): Generator<
     if (!enclosing) yield* loopCircles(a, [0.35, 0.6, 0.9], 4);
     yield* routedCandidates(state, parsed);
     if (enclosing) {
-      yield* targetedSelfLoopCandidates(state, parsed);
       yield* voronoiSelfLoopArcs(state, parsed);
       yield* loopCircles(a, [0.35, 0.6, 0.9], 4);
     }
@@ -84,13 +83,10 @@ function* rawCandidateStream(state: GameState, parsed: ResolvedMove): Generator<
   } else {
     if (!enclosing) yield geodesic(a, b);
     yield* routedCandidates(state, parsed);
-    // For enclosure moves, Voronoi-boundary arcs trace the natural separation curve between the
-    // enclosed components and the rest of the region — a topologically-guided candidate before
-    // the generic bowed arcs.
-    if (enclosing) yield* voronoiBoundaryArcs(state, parsed);
-    yield* arcCandidates(a, b).slice(enclosing ? 0 : 1); // [0] is the geodesic
-    yield* enclosureCandidates(state, parsed);
   }
+  // Four older generators used to follow the router here (bowed arcs, centroid enclosure bows,
+  // targeted self-loop circles, Voronoi boundary arcs). Removed 2026-11-15: over 2,272 engine
+  // children in two random-game sweeps they supplied the first verifying stroke for none.
   // Deepest fallback: route through the junction-graph Voronoi system, the only path that
   // understands topology in regions with no other boundary to bow the simpler curves around.
   if (enclosing) yield* junctionVoronoiCandidates(state, parsed);
@@ -120,103 +116,11 @@ function* junctionVoronoiCandidates(state: GameState, parsed: ResolvedMove): Gen
   }
 }
 
-/**
- * Geodesic between two endpoints, plus arcs bulged to either side by a range of
- * magnitudes. The straight geodesic is tried first (typical merge); the bulges
- * let the verify loop dodge a blocking edge or pick the enclosure side.
- */
-function arcCandidates(a: V3, b: V3): SpherePoint[][] {
-  const out: SpherePoint[][] = [geodesic(a, b)];
-  const nrm = bowNormal(a, b);
-  for (const mag of [0.25, 0.5, 0.8, 1.2]) {
-    out.push(bowedArc(a, b, nrm, mag));
-    out.push(bowedArc(a, b, nrm, -mag));
-  }
-  // Long geodesic (around the back) and bowed variants at the same magnitudes.
-  out.push(bowedLongArc(a, b, nrm, 0));
-  for (const mag of [0.25, 0.5, 0.8, 1.2]) {
-    out.push(bowedLongArc(a, b, nrm, mag));
-    out.push(bowedLongArc(a, b, nrm, -mag));
-  }
-  return out;
-}
-
-/** Unit normal of the a-b great circle (an arbitrary one when a, b are (anti)podal). */
-function bowNormal(a: V3, b: V3): V3 {
-  const nrm = cross(a, b);
-  return normalize(Math.hypot(nrm.x, nrm.y, nrm.z) < 1e-6 ? { x: 0, y: 0, z: 1 } : nrm);
-}
-
 /** Evenly slerp-sampled great-circle arc from a to b (inclusive endpoints). */
 function geodesic(a: V3, b: V3): SpherePoint[] {
   const pts: SpherePoint[] = [];
   for (let i = 0; i < SAMPLES; i++) pts.push(slerp(a, b, i / (SAMPLES - 1)));
   return pts;
-}
-
-/** Two slerp-sampled arcs a → via → b (SAMPLES points in all). */
-function throughPoint(a: V3, via: V3, b: V3): SpherePoint[] {
-  const half = Math.ceil(SAMPLES / 2);
-  const pts: SpherePoint[] = [];
-  for (let i = 0; i < half; i++) pts.push(slerp(a, via, i / (half - 1)));
-  for (let i = 1; i <= SAMPLES - half; i++) pts.push(slerp(via, b, i / (SAMPLES - half)));
-  return pts;
-}
-
-/** Arc from a to b bowed toward `nrm` by `mag` (signed): through a control point lifted off the
- * great circle at the midpoint. */
-function bowedArc(a: V3, b: V3, nrm: V3, mag: number): SpherePoint[] {
-  return throughPoint(a, normalize(add(slerp(a, b, 0.5), scale(nrm, mag))), b);
-}
-
-/** The long way around (the major arc, through the antipode of the short arc's midpoint), bowed
- * toward `nrm` by `mag` (signed; 0 = the plain long geodesic). */
-function bowedLongArc(a: V3, b: V3, nrm: V3, mag: number): SpherePoint[] {
-  return throughPoint(a, normalize(add(scale(slerp(a, b, 0.5), -1), scale(nrm, mag))), b);
-}
-
-/**
- * Targeted self-loop candidates: circles at `v` whose center is aimed toward the
- * centroid of the bracket inside-vertices, at many radii. This finds the radius
- * that includes exactly the bracket set without picking up close neighbours.
- */
-function targetedSelfLoopCandidates(state: GameState, parsed: ResolvedMove): SpherePoint[][] {
-  if (!parsed.brackets || parsed.brackets.length === 0) return [];
-  const loV = state.vertices.get(parsed.lo);
-  if (!loV) return [];
-  const bracketSet = new Set(parsed.brackets);
-
-  // Inside vertex positions (same classification as voronoiSelfLoopArcs).
-  const insideVids = new Set<VertexId>();
-  for (const r of state.regions.values()) {
-    if (r.isDead) continue;
-    for (const bound of r.boundaries) {
-      if (inBrackets(bound, state, bracketSet)) for (const e of bound.entries) insideVids.add(e.vertexId);
-    }
-  }
-  insideVids.delete(parsed.lo);
-  const insidePts = [...insideVids].flatMap(vid => {
-    const v = state.vertices.get(vid);
-    return v && !v.isPseudo ? [v.pos] : [];
-  });
-  if (insidePts.length === 0) return [];
-  const centroid = sphereCentroid(insidePts);
-
-  // Direction from v toward centroid (tangent component).
-  const vN = normalize(loV.pos);
-  const raw = add(centroid, scale(vN, -dot(centroid, vN)));
-  const rawLen = Math.hypot(raw.x, raw.y, raw.z);
-  if (rawLen < 1e-9) return [];
-  const dir = scale(raw, 1 / rawLen);
-
-  // Sweep many radii: small (tight around nearby vertex) to large (encompass all).
-  const out: SpherePoint[][] = [];
-  for (const radius of [0.1, 0.18, 0.25, 0.35, 0.45, 0.55, 0.65, 0.8, 1.0, 1.2]) {
-    out.push(circleThrough(vN, normalize(add(vN, scale(dir, radius)))));
-    // Opposite side (encloses everything else — rarely needed but covers edge cases).
-    out.push(circleThrough(vN, normalize(add(vN, scale(dir, -radius)))));
-  }
-  return out;
 }
 
 /** Small circles through vertex `v`, centred `radius` away in each of `dirs` evenly spaced
@@ -279,60 +183,6 @@ export function smallCircleSelfLoop(v: SpherePoint, hint: SpherePoint, radius: n
 // ---------------------------------------------------------------------------
 // Enclosure routing — centroid-directed bows + V-lasso
 // ---------------------------------------------------------------------------
-
-/**
- * Additional candidates for enclosure moves (lo and hi on the same boundary
- * component, parsed.brackets non-empty). The standard arcCandidates already
- * try both perpendicular directions, so we add candidates that aim specifically
- * at the bracket-set centroid, giving the verify loop a directed option when
- * the perpendicular arcs cross an existing edge or hit the wrong face.
- *
- * Strategy: in the region whose boundary holds both lo and hi (compWithBoth), centroid the
- * vertices of the bracketed sub-boundaries; bow from lo to hi toward that centroid at several
- * magnitudes, then V-lassos through a waypoint near it (deeper penetration).
- */
-export function enclosureCandidates(state: GameState, parsed: ResolvedMove): SpherePoint[][] {
-  if (!parsed.brackets || parsed.brackets.length === 0) return [];
-
-  const loV = state.vertices.get(parsed.lo);
-  const hiV = state.vertices.get(parsed.hi);
-  if (!loV || !hiV) return [];
-
-  const a = loV.pos;
-  const b = hiV.pos;
-  const bracketSet = new Set(parsed.brackets);
-
-  // Region R: first living region whose boundary component contains both lo and hi.
-  const bracketVerts: SpherePoint[] = [];
-  for (const r of state.regions.values()) {
-    if (r.isDead) continue;
-    const comp = compWithBoth(r, parsed.lo, parsed.hi);
-    if (!comp) continue;
-    for (const sub of r.boundaries) {
-      if (sub === comp || !inBrackets(sub, state, bracketSet)) continue;
-      for (const e of sub.entries) {
-        const v = state.vertices.get(e.vertexId);
-        if (v && !v.isPseudo) bracketVerts.push(v.pos);
-      }
-    }
-    break;
-  }
-  if (bracketVerts.length === 0) return [];
-
-  const centroid = sphereCentroid(bracketVerts);
-
-  // Direction perpendicular to the lo-hi great circle, snapped to point toward the centroid.
-  let nrm = bowNormal(a, b);
-  if (dot(centroid, nrm) < 0) nrm = scale(nrm, -1);
-
-  const results: SpherePoint[][] = [];
-  // Centroid-directed bowed arcs: larger magnitudes than arcCandidates to reach deeper into the face.
-  for (const mag of [0.4, 0.8, 1.3, 1.8]) results.push(bowedArc(a, b, nrm, mag));
-  // V-lasso: lo → waypoint pushed from the lo-hi midpoint toward the centroid → hi.
-  const mid = slerp(a, b, 0.5);
-  for (const reach of [0.5, 1.0, 1.5]) results.push(throughPoint(a, normalize(add(mid, scale(nrm, reach))), b));
-  return results;
-}
 
 // ---------------------------------------------------------------------------
 // New-spot clearance
@@ -495,91 +345,6 @@ function splitSeeds(state: GameState, bounds: readonly { entries: { vertexId: Ve
     if (v) (insideVids.has(e.vertexId) ? inside : outside).push(v.pos);
   }
   return { inside, outside };
-}
-
-/**
- * For an enclosure move, trace the Voronoi boundary between the bracket-set
- * vertices (inside) and all other region vertices (outside).  This boundary
- * is the natural curve that separates the enclosed components from the rest
- * of the face — tracing along it while connecting to lo and hi produces a
- * topologically reliable enclosure arc.
- *
- * Returns two candidates (one for each trace direction around the inside
- * components). The verify loop in recreate.ts picks whichever reproduces the
- * target token.
- */
-function voronoiBoundaryArcs(state: GameState, parsed: ResolvedMove): SpherePoint[][] {
-  if (!parsed.brackets || parsed.brackets.length === 0) return [];
-
-  const loV = state.vertices.get(parsed.lo);
-  const hiV = state.vertices.get(parsed.hi);
-  if (!loV || !hiV) return [];
-
-  const a = loV.pos;
-  const b = hiV.pos;
-  const bracketSet = new Set(parsed.brackets);
-
-  // Region R: the boundary that contains both lo and hi. Use the LONGEST such boundary to avoid
-  // being fooled by a joint vertex that also appears on an inner sub-component.
-  let regionBounds: readonly { entries: { vertexId: VertexId }[] }[] = [];
-  let outerComp: { entries: { vertexId: VertexId }[] } | null = null;
-  let bestLen = -1;
-  for (const r of state.regions.values()) {
-    if (r.isDead) continue;
-    for (const bound of r.boundaries) {
-      const ids = new Set(bound.entries.map(e => e.vertexId));
-      if (ids.has(parsed.lo) && ids.has(parsed.hi) && bound.entries.length > bestLen) {
-        bestLen = bound.entries.length;
-        outerComp = bound;
-        regionBounds = r.boundaries;
-      }
-    }
-  }
-  if (!outerComp) return [];
-
-  // Inside = the bracket components; lo and hi are always outside.
-  const insideVids = new Set<VertexId>();
-  for (const sub of regionBounds) {
-    if (sub !== outerComp && inBrackets(sub, state, bracketSet)) for (const e of sub.entries) insideVids.add(e.vertexId);
-  }
-  if (insideVids.size === 0) return [];
-  const seeds = splitSeeds(state, regionBounds, insideVids, [a, b]);
-  if (seeds.inside.length === 0) return [];
-  const { nearIn, snap, step } = voronoiBisector(seeds.inside, seeds.outside);
-
-  // Entry and exit points on the boundary, approached from lo and hi respectively.
-  const startB = snap(normalize(add(a, nearIn(a))));
-  const endB   = snap(normalize(add(b, nearIn(b))));
-
-  // Trace the boundary with a fixed angular step, keeping inside to one side.
-  const STEP = 0.06; // ~3.4° per step
-  const MAX_STEPS = 200;
-  const STOP_COS = Math.cos(STEP * 2); // stop when close enough to endB
-  const tracePath = (sign: 1 | -1): V3[] => {
-    const path: V3[] = [startB];
-    let cur = startB;
-    for (let k = 0; k < MAX_STEPS; k++) {
-      const next = step(cur, sign, STEP);
-      if (!next) break;
-      if (k > 3 && dot(next, endB) > STOP_COS) break;
-      path.push(next);
-      cur = next;
-    }
-    path.push(endB);
-    return path;
-  };
-
-  // A complete arc: lo → [approach slerp] → boundary → [departure slerp] → hi.
-  const APPROACH = 6;
-  const buildArc = (boundary: V3[]): SpherePoint[] => {
-    const pts: SpherePoint[] = [];
-    for (let i = 0; i <= APPROACH; i++) pts.push(slerp(a, startB, i / APPROACH));
-    for (let i = 1; i < boundary.length; i++) pts.push(boundary[i]);
-    for (let i = 1; i <= APPROACH; i++) pts.push(slerp(endB, b, i / APPROACH));
-    return pts;
-  };
-
-  return [buildArc(tracePath(+1)), buildArc(tracePath(-1))];
 }
 
 /**

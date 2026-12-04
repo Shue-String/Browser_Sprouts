@@ -1,5 +1,3 @@
-#define _CRT_SECURE_NO_WARNINGS  // std::getenv for the STALKS_COLLECTIONS toggle
-
 #include "collections.hpp"
 
 #include "boundary.hpp"
@@ -8,7 +6,6 @@
 #include "tokens.hpp"
 
 #include <algorithm>
-#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <optional>
@@ -23,56 +20,105 @@ namespace stalks {
 namespace {
 
 // ---------------------------------------------------------------------------
-// Left-side representation. A left side is (for now) a single region -- a set of boundaries --
-// in which some tokens are crit ports. Crit ports are sentinel tokens beyond the normal 0-9
-// range; port i is PORT0 + i and renders as 'a' + i. The seed S1/S2 rosters are all
-// single-region and single-crit; the representation carries k ports so double-crit (S3/S4) is
-// additive (see notes/advanced_collections_plan.md). Multi-region left sides ('|') are not yet
-// needed by any roster and are rejected.
+// Left-side representation. A single-region left side is a set of boundaries in which some tokens
+// are crit ports. Crit ports are sentinel tokens beyond the normal 0-9 range; port i is PORT0 + i
+// and renders as 'a' + i. The representation carries k ports (k=1 single-crit, k=2 double-crit).
+// Multi-region left sides are matched as whole chunks instead -- see the multi-region section
+// further down.
 // ---------------------------------------------------------------------------
 constexpr Token PORT0 = 10;
 constexpr int MAX_PORTS = 26;
 
 bool isPort(Token t) { return t >= PORT0 && t < PORT0 + MAX_PORTS; }
 
-// Parse the inner text of a left-side encoding (the part between '[' and '/') into a single
-// region: digits 0-9 -> point/pseudo tokens, 'a'..'z' -> ordered crit ports, ',' -> boundary
-// separator. Brackets, the '/' divider, and whitespace are tolerated and ignored. Uppercase
-// membrane letters and '9'/'|' are rejected: a single-region left side has no ordinary paired
-// membranes (a membrane cannot pair a region to itself) and no interior region separators.
-std::vector<Bnd> parseLeftSide(const std::string& enc) {
-    std::vector<Bnd> region;
-    Bnd cur;
-    bool sawPort = false;
-    auto flush = [&]() {
-        if (cur.empty())
-            throw EncodingError("empty boundary in left side: '" + enc + "'");
-        region.push_back(cur);
-        cur.clear();
+// The one parser behind every left-side-style encoding (the text between '[' and '/'): digits 0-8
+// are point/pseudo tokens, 'a'..'z' are crit ports, ',' separates boundaries. Brackets, the '/'
+// divider and whitespace are tolerated and ignored; an agnostic '9' is rejected. What else is
+// allowed depends on the use:
+struct SideSyntax {
+    const char* what;       // names the kind of text in error messages
+    bool internal;          // '|' region separators and A-Z internal membranes are allowed
+    bool portsAsMembranes;  // a port parses to a bare (unpaired) MEMB instead of a PORT0+n marker
+};
+struct ParsedSide {
+    std::vector<std::vector<Bnd>> regions;
+    // Internal membranes: each letter must occur exactly twice, in two different regions (the
+    // partner is found by scanning, not authored positionally). An MRef's occ counts the MEMB
+    // tokens before it in its boundary -- so ports count only where they parse to membranes.
+    std::vector<std::pair<MRef, MRef>> pairings;
+    int ports = 0;  // port characters seen
+};
+
+ParsedSide parseSide(const std::string& enc, const SideSyntax& syn) {
+    const std::string in = std::string(" in ") + syn.what + ": '" + enc + "'";
+    ParsedSide out;
+    std::vector<Bnd> curRegion;
+    Bnd curBnd;
+    std::uint32_t membOcc = 0;  // MEMB tokens so far in curBnd
+    std::map<char, std::vector<MRef>> letterLocs;
+    auto flushBnd = [&]() {
+        if (curBnd.empty())
+            throw EncodingError("empty boundary" + in);
+        curRegion.push_back(curBnd);
+        curBnd.clear();
+        membOcc = 0;
+    };
+    auto flushRegion = [&]() {
+        flushBnd();
+        out.regions.push_back(curRegion);
+        curRegion.clear();
     };
     for (char ch : enc) {
         if (ch == ',') {
-            flush();
+            flushBnd();
+        } else if (ch == '|' && syn.internal) {
+            flushRegion();
         } else if (ch >= '0' && ch <= '8') {
-            cur.push_back(static_cast<Token>(ch - '0'));
+            curBnd.push_back(static_cast<Token>(ch - '0'));
         } else if (ch >= 'a' && ch <= 'z') {
-            cur.push_back(static_cast<Token>(PORT0 + (ch - 'a')));
-            sawPort = true;
+            ++out.ports;
+            if (syn.portsAsMembranes) {
+                curBnd.push_back(MEMB);
+                ++membOcc;
+            } else {
+                curBnd.push_back(static_cast<Token>(PORT0 + (ch - 'a')));
+            }
+        } else if (ch >= 'A' && ch <= 'Z') {
+            // A single region has no ordinary paired membranes: a membrane cannot pair a region
+            // to itself.
+            if (!syn.internal)
+                throw EncodingError("ordinary membrane letters are not valid" + in);
+            letterLocs[ch].push_back(MRef{static_cast<std::uint32_t>(out.regions.size()),
+                                          static_cast<std::uint32_t>(curRegion.size()), membOcc});
+            curBnd.push_back(MEMB);
+            ++membOcc;
         } else if (ch == '[' || ch == ']' || ch == '/' || ch == ' ' || ch == '\t') {
             continue;  // tolerate the framing punctuation
         } else if (ch == '9') {
-            throw EncodingError("agnostic membrane '9' has no meaning in a left side: '" + enc + "'");
-        } else if (ch >= 'A' && ch <= 'Z') {
-            throw EncodingError("ordinary membrane letters are not valid in a single-region "
-                                "left side: '" + enc + "'");
+            throw EncodingError("agnostic membrane '9' has no meaning" + in);
         } else {
-            throw EncodingError(std::string("unexpected character '") + ch + "' in left side");
+            throw EncodingError(std::string("unexpected character '") + ch + "'" + in);
         }
     }
-    flush();  // final boundary
-    if (!sawPort)
+    flushRegion();
+    for (const auto& [letter, locs] : letterLocs) {
+        if (locs.size() != 2)
+            throw EncodingError(std::string("internal membrane '") + letter +
+                                "' must appear exactly twice" + in);
+        if (locs[0].region == locs[1].region)
+            throw EncodingError(std::string("internal membrane '") + letter +
+                                "' must connect two different regions" + in);
+        out.pairings.push_back({locs[0], locs[1]});
+    }
+    return out;
+}
+
+// A single-region left side: one region, ports as ordered PORT0+n markers, at least one port.
+std::vector<Bnd> parseLeftSide(const std::string& enc) {
+    ParsedSide side = parseSide(enc, {"left side", /*internal=*/false, /*portsAsMembranes=*/false});
+    if (side.ports == 0)
         throw EncodingError("left side has no crit port: '" + enc + "'");
-    return region;
+    return std::move(side.regions[0]);
 }
 
 // Render a canonical boundary to key characters (digits as-is, ports as 'a','b',...).
@@ -190,17 +236,6 @@ std::string regionKey(const std::vector<Bnd>& region) { return regionKeyPerm(reg
 // with no host to repoint. This is shared by both the single-crit (S1/S2, below) and double-crit
 // (S3/S4, further down) finders.
 // ---------------------------------------------------------------------------
-
-// Total membrane occurrences in a region (used only by the separate crit-cell congruity finder
-// further down, which is not special-point-aware -- see its own doc comment).
-int regionMembraneCount(const std::vector<Bnd>& region) {
-    int n = 0;
-    for (const auto& b : region)
-        for (Token t : b)
-            if (t == MEMB)
-                ++n;
-    return n;
-}
 
 struct CritSlot {
     bool special = false;
@@ -348,7 +383,7 @@ std::vector<DoubleCritCandidate> enumerateDoubleCrits(const Component& c) {
 // for whole positions. Rather than duplicate that search here, a chunk is built as an ordinary
 // stand-alone Component (internal membranes as real Component::pairings; the one crit -- a real
 // membrane left OUT of pairings, or a special point swapped for an equally-unpaired MEMB stand-in,
-// see withSpecialAsAgnostic -- renders as agnostic '9' via the existing serialize()/pairIndex()
+// see convertSpecialToAgnostic -- renders as agnostic '9' via the existing serialize()/pairIndex()
 // path either way, so both crit kinds produce directly comparable keys) and run through the real
 // canonicalizeFull/serialize pipeline. This is additive and independent of the single-/
 // double-crit machinery above: a separate registry (multiRegistry), separate finder
@@ -404,80 +439,18 @@ std::string multiChunkKey(const std::vector<std::vector<Bnd>>& regions,
     return "M" + serialize(canonicalizeFull(p));
 }
 
-// Parse a multi-region left-side encoding, e.g. "2CD|2a,CD": '|' separates regions, ',' still
-// separates boundaries within a region, digits/ports as in parseLeftSide, and 'A'-'Z' are
-// INTERNAL membrane labels -- each must occur exactly twice, in two different regions (the
-// pairing partner is found by scanning, not authored positionally). Exactly one port ('a'-'z')
-// total is required (k=1 scope; no multi-region roster needs k>=2 yet).
-std::pair<std::vector<std::vector<Bnd>>, std::vector<std::pair<MRef, MRef>>>
-parseChunkEncoding(const std::string& enc) {
-    std::vector<std::vector<Bnd>> regions;
-    std::vector<Bnd> curRegion;
-    Bnd curBnd;
-    std::uint32_t membOcc = 0;  // count of MEMB tokens seen so far in curBnd (pairIndex's
-                                 // occurrence numbering counts membranes only, not all tokens)
-    std::map<char, std::vector<MRef>> letterLocs;
-    int portCount = 0;
-    auto flushBnd = [&]() {
-        if (curBnd.empty())
-            throw EncodingError("empty boundary in chunk left side: '" + enc + "'");
-        curRegion.push_back(curBnd);
-        curBnd.clear();
-        membOcc = 0;
-    };
-    auto flushRegion = [&]() {
-        flushBnd();
-        regions.push_back(curRegion);
-        curRegion.clear();
-    };
-    for (char ch : enc) {
-        if (ch == '|') {
-            flushRegion();
-        } else if (ch == ',') {
-            flushBnd();
-        } else if (ch >= '0' && ch <= '8') {
-            curBnd.push_back(static_cast<Token>(ch - '0'));
-        } else if (ch >= 'a' && ch <= 'z') {
-            curBnd.push_back(MEMB);
-            ++membOcc;
-            ++portCount;
-        } else if (ch >= 'A' && ch <= 'Z') {
-            letterLocs[ch].push_back(MRef{static_cast<std::uint32_t>(regions.size()),
-                                          static_cast<std::uint32_t>(curRegion.size()), membOcc});
-            curBnd.push_back(MEMB);
-            ++membOcc;
-        } else if (ch == '[' || ch == ']' || ch == '/' || ch == ' ' || ch == '\t') {
-            continue;
-        } else if (ch == '9') {
-            throw EncodingError("agnostic membrane '9' has no meaning in a chunk left side: '" +
-                                enc + "'");
-        } else {
-            throw EncodingError(std::string("unexpected character '") + ch +
-                                "' in chunk left side");
-        }
-    }
-    flushRegion();
-    if (portCount != 1)
-        throw EncodingError("multi-region left side must have exactly one crit port: '" + enc + "'");
-    if (regions.size() < 2)
-        throw EncodingError("multi-region left side must have at least two regions: '" + enc + "'");
-
-    std::vector<std::pair<MRef, MRef>> pairings;
-    for (const auto& [letter, locs] : letterLocs) {
-        if (locs.size() != 2)
-            throw EncodingError(std::string("internal membrane '") + letter +
-                                "' must appear exactly twice: '" + enc + "'");
-        if (locs[0].region == locs[1].region)
-            throw EncodingError(std::string("internal membrane '") + letter +
-                                "' must connect two different regions: '" + enc + "'");
-        pairings.push_back({locs[0], locs[1]});
-    }
-    return {std::move(regions), std::move(pairings)};
-}
-
+// The registry key of an authored multi-region left side, e.g. "2CD|2a,CD": '|' separates
+// regions and 'A'-'Z' are the chunk's own internal membranes. Its one port ('a'-'z'; k=1 scope,
+// no multi-region roster needs k>=2 yet) parses to an unpaired MEMB, exactly as a found chunk's
+// crit renders.
 std::string multiLeftSideKey(const std::string& enc) {
-    const auto [regions, pairings] = parseChunkEncoding(enc);
-    return multiChunkKey(regions, pairings);
+    const ParsedSide side =
+        parseSide(enc, {"chunk left side", /*internal=*/true, /*portsAsMembranes=*/true});
+    if (side.ports != 1)
+        throw EncodingError("multi-region left side must have exactly one crit port: '" + enc + "'");
+    if (side.regions.size() < 2)
+        throw EncodingError("multi-region left side must have at least two regions: '" + enc + "'");
+    return multiChunkKey(side.regions, side.pairings);
 }
 
 // One candidate multi-region swap: the chunk's original region indices (>=2, sorted), its sole
@@ -565,8 +538,8 @@ std::optional<ChunkExtraction> extractChunk(const Component& c,
 
 // The special-point case's extracted chunk still has the LITERAL special-point token sitting in
 // place -- replace it with a bare (unpaired) MEMB so its key renders the SAME agnostic '9' way
-// every multi-region registry element is authored in (parseChunkEncoding's lowercase ports become
-// unpaired MEMB tokens, never special points -- see its own doc comment), so a real-membrane crit
+// every multi-region registry element is authored in (an element's lowercase port parses to an
+// unpaired MEMB, never a special point -- see multiLeftSideKey), so a real-membrane crit
 // and a special-point crit produce comparable keys. Exactly one such token exists, per
 // extractChunk's wantSpecials=1 guard.
 //
@@ -736,82 +709,20 @@ struct MultiRepTemplate {
     std::vector<std::pair<MRef, MRef>> internalPairings;
 };
 
-// Parse a rep-template encoding. Like `parseLeftSide` (single region, ports only) generalized in
-// the same direction `parseChunkEncoding` generalizes it for left-side MATCHING: '|' separates
-// regions, uppercase A-Z is an internal membrane label that must occur exactly twice, in two
-// different regions. Two differences from `parseChunkEncoding` (which serves the LEFT side, not
-// the rep): (1) multiple DISTINCT port letters are allowed (k=2 templates like doubleCritFamilies'
-// "2ba" need two, ranked by letter for applyCritSwap's slot assignment -- see its own doc
-// comment), so ports are kept as distinct PORT0+n tokens exactly like parseLeftSide, never
-// collapsed to a bare MEMB; (2) a single region (no '|' at all) is valid -- every existing rep
-// before S_11/S_16 parses identically to the old parseLeftSide-based repTemplate(): regions of
-// size 1, internalPairings empty.
+// Parse a rep-template encoding: one or more regions ('|'), internal membranes as uppercase
+// letters, and ports kept as distinct PORT0+n markers -- a k=2 template such as "2ba" needs two,
+// ranked by letter for applyCritSwap's slot assignment. A single region (no '|') is valid, and is
+// what most reps are.
 MultiRepTemplate parseRepTemplate(const std::string& enc) {
-    std::vector<std::vector<Bnd>> regions;
-    std::vector<Bnd> curRegion;
-    Bnd curBnd;
-    std::uint32_t letterOcc = 0;  // internal-letter MEMB tokens seen so far in curBnd (ports don't
-                                   // count -- see the struct doc comment on why not)
-    std::map<char, std::vector<MRef>> letterLocs;
-    bool sawPort = false;
-    auto flushBnd = [&]() {
-        if (curBnd.empty())
-            throw EncodingError("empty boundary in rep template: '" + enc + "'");
-        curRegion.push_back(curBnd);
-        curBnd.clear();
-        letterOcc = 0;
-    };
-    auto flushRegion = [&]() {
-        flushBnd();
-        regions.push_back(curRegion);
-        curRegion.clear();
-    };
-    for (char ch : enc) {
-        if (ch == '|') {
-            flushRegion();
-        } else if (ch == ',') {
-            flushBnd();
-        } else if (ch >= '0' && ch <= '8') {
-            curBnd.push_back(static_cast<Token>(ch - '0'));
-        } else if (ch >= 'a' && ch <= 'z') {
-            curBnd.push_back(static_cast<Token>(PORT0 + (ch - 'a')));
-            sawPort = true;
-        } else if (ch >= 'A' && ch <= 'Z') {
-            letterLocs[ch].push_back(MRef{static_cast<std::uint32_t>(regions.size()),
-                                          static_cast<std::uint32_t>(curRegion.size()), letterOcc});
-            curBnd.push_back(MEMB);
-            ++letterOcc;
-        } else if (ch == '[' || ch == ']' || ch == '/' || ch == ' ' || ch == '\t') {
-            continue;
-        } else if (ch == '9') {
-            throw EncodingError("agnostic membrane '9' has no meaning in a rep template: '" + enc +
-                                "'");
-        } else {
-            throw EncodingError(std::string("unexpected character '") + ch + "' in rep template");
-        }
-    }
-    flushRegion();
-    if (!sawPort)
+    ParsedSide side =
+        parseSide(enc, {"rep template", /*internal=*/true, /*portsAsMembranes=*/false});
+    if (side.ports == 0)
         throw EncodingError("rep template has no crit port: '" + enc + "'");
-
-    std::vector<std::pair<MRef, MRef>> internalPairings;
-    for (const auto& [letter, locs] : letterLocs) {
-        if (locs.size() != 2)
-            throw EncodingError(std::string("internal membrane '") + letter +
-                                "' must appear exactly twice in rep template: '" + enc + "'");
-        if (locs[0].region == locs[1].region)
-            throw EncodingError(std::string("internal membrane '") + letter +
-                                "' must connect two different regions in rep template: '" + enc +
-                                "'");
-        internalPairings.push_back({locs[0], locs[1]});
-    }
-    if (regions.size() > 1 && internalPairings.empty())
+    if (side.regions.size() > 1 && side.pairings.empty())
         throw EncodingError("multi-region rep template has no internal membrane connecting its "
                             "regions: '" + enc + "'");
-    return {std::move(regions), std::move(internalPairings)};
+    return {std::move(side.regions), std::move(side.pairings)};
 }
-
-MultiRepTemplate repTemplate(const std::string& repEncoding) { return parseRepTemplate(repEncoding); }
 // ---------------------------------------------------------------------------
 
 // Apply a matched multi-region swap: replace EVERY region in `sideRegions` with the rep's OWN
@@ -954,14 +865,6 @@ std::vector<std::string> detachableDoubleCritLeftSideKeys(const Position& p) {
     return out;
 }
 
-std::vector<std::string> detachableMultiCritLeftSideKeys(const Position& p) {
-    std::vector<std::string> out;
-    for (const auto& c : p.components)
-        for (const auto& cand : enumerateMultiCrits(c))
-            out.push_back(cand.leftKey);
-    return out;
-}
-
 #ifdef STALKS_COLLECTION_ELEMENTS_JSON
 const json::Value& collectionElementsJson() {
     static const json::Value kDoc = [] {
@@ -979,11 +882,6 @@ const json::Value& collectionElementsJson() {
     return kDoc;
 }
 #endif
-
-bool collectionsEnabled() {
-    const char* v = std::getenv("STALKS_COLLECTIONS");
-    return v && v[0] != '\0' && !(v[0] == '0' && v[1] == '\0');
-}
 
 namespace {
 
@@ -1014,13 +912,6 @@ struct CritFamily {
     std::string repEncoding;
     std::vector<RosterGroup> groups;
 };
-
-// This family's own shared reduction target, as a boundary TEMPLATE, built by `repTemplate()`
-// (see the MultiRepTemplate/parseRepTemplate section above, near applyMultiCritSwap -- moved
-// ahead of this struct since applyMultiCritSwap needs the type too). Port tokens are left in place
-// as sentinels marking where each crit slot's real occurrence goes; `internalPairings` records the
-// rep's OWN internal membranes for a genuinely multi-region rep like S_11's "4A|Aa" (empty for
-// every single-region rep, which is still most of them).
 
 // NAMING NOTE (2026-08-29): every group name below (here, in doubleCritFamilies(), and in
 // multiCritFamilies()) was renamed in one pass to match src/data/genomeDefs.json's current scheme
@@ -1055,12 +946,12 @@ struct CritFamily {
 // strictly reduces (tokens, boundaries) and the quickCanon fixpoint still terminates.
 //
 // Multi-region ("crits on different organs") families (multiCritFamilies(), below) -- k=1 scope,
-// see the multi-region section doc comment above (parseChunkEncoding/multiChunkKey/
+// see the multi-region section doc comment above (multiLeftSideKey/multiChunkKey/
 // enumerateMultiCrits/applyMultiCritSwap). Deliberately kept SEPARATE from singleCritFamilies()
 // (own registry, own finder, own swap) rather than merged into it: the single-region path is
 // proven sound to 6-spot and untouched by this addition, so a bug in the new multi-region
 // machinery can't regress it. Each family here reuses an EXISTING single-region family's
-// repEncoding verbatim (via headOfRep), so a multi-region element swaps to the exact same rep its
+// repEncoding verbatim, so a multi-region element swaps to the exact same rep its
 // single-region siblings do -- these are additional elements of an existing single-/double-crit
 // collection, not new ones, EXCEPT for a handful of families (S_5/S_5⊕1, S_16/S_19/S_24) whose own
 // rep is genuinely multi-region and has no single-region sibling to borrow from -- see
@@ -1138,78 +1029,69 @@ struct CritMatch {
     std::vector<std::size_t> roleOfLabel;
 };
 
+// Build one left-side-key -> CritMatch map from a family list. `keyOf(element, match)` returns
+// the element's canonical key (through the same key function its finder uses, so the two line up
+// by construction) and may fill in the match's own extras. Fails loudly, rather than silently
+// overwriting, if two elements ever produce the same key: every element belongs to exactly one
+// family.
+template <class KeyOf>
+std::map<std::string, CritMatch> buildRegistry(const char* name,
+                                               const std::vector<CritFamily>& families,
+                                               bool singleRegionRep, KeyOf keyOf) {
+    std::map<std::string, CritMatch> m;
+    for (const auto& fam : families) {
+        const MultiRepTemplate head = parseRepTemplate(fam.repEncoding);
+        if (singleRegionRep && head.regions.size() != 1)
+            throw std::logic_error(std::string("collections ") + name +
+                                   ": family rep must be single-region: '" +
+                                   std::string(fam.repEncoding) + "'");
+        for (const auto& g : fam.groups)
+            for (const std::string& e : g.elements) {
+                CritMatch match{g.offset, head, e, {}};
+                const std::string key = keyOf(e, match);
+                const auto [it, inserted] = m.emplace(key, std::move(match));
+                if (!inserted)
+                    throw std::logic_error(std::string("collections ") + name +
+                                           ": duplicate left-side key '" + key +
+                                           "' (from element '" + e + "', first was '" +
+                                           it->second.display + "')");
+            }
+    }
+    return m;
+}
+
+// Single-crit elements, keyed by leftSideKey. Their reps are single-region.
 const std::map<std::string, CritMatch>& registry() {
-    static const std::map<std::string, CritMatch> reg = [] {
-        std::map<std::string, CritMatch> m;
-        for (const auto& fam : singleCritFamilies()) {
-            const MultiRepTemplate head = repTemplate(fam.repEncoding);
-            if (head.regions.size() != 1)
-                throw std::logic_error("collections registry: family rep must be single-region: '" +
-                                        std::string(fam.repEncoding) + "'");
-            for (const auto& g : fam.groups)
-                for (const std::string& e : g.elements) {
-                    const std::string key = leftSideKey(e);
-                    if (!m.emplace(key, CritMatch{g.offset, head, e}).second)
-                        throw std::logic_error("collections registry: duplicate left-side key '" +
-                                                key + "' (from element '" + e + "', first was '" +
-                                                m.at(key).display + "')");
-                }
-        }
-        return m;
-    }();
+    static const std::map<std::string, CritMatch> reg = buildRegistry(
+        "registry", singleCritFamilies(), /*singleRegionRep=*/true,
+        [](const std::string& e, CritMatch&) { return leftSideKey(e); });
     return reg;
 }
 
-// multiLeftSideKey -> {offset, head}, built from multiCritFamilies() -- same construction as
-// registry(), see its own doc comment; a separate map since multi-region keys are computed by a
-// different canonicalizer (multiChunkKey, not leftSideKey) and matched against a different
-// finder (enumerateMultiCrits, not enumerateCrits).
+// Multi-region elements, keyed by multiLeftSideKey (a different canonicalizer from leftSideKey,
+// matched by a different finder -- enumerateMultiCrits -- hence the separate map). Their reps may
+// be multi-region.
 const std::map<std::string, CritMatch>& multiRegistry() {
-    static const std::map<std::string, CritMatch> reg = [] {
-        std::map<std::string, CritMatch> m;
-        for (const auto& fam : multiCritFamilies()) {
-            const MultiRepTemplate head = repTemplate(fam.repEncoding);
-            for (const auto& g : fam.groups)
-                for (const std::string& e : g.elements) {
-                    const std::string key = multiLeftSideKey(e);
-                    if (!m.emplace(key, CritMatch{g.offset, head, e}).second)
-                        throw std::logic_error(
-                            "collections multiRegistry: duplicate left-side key '" + key +
-                            "' (from element '" + e + "', first was '" + m.at(key).display + "')");
-                }
-        }
-        return m;
-    }();
+    static const std::map<std::string, CritMatch> reg = buildRegistry(
+        "multiRegistry", multiCritFamilies(), /*singleRegionRep=*/false,
+        [](const std::string& e, CritMatch&) { return multiLeftSideKey(e); });
     return reg;
 }
 
-// leftSideKey -> {offset, head}, built from doubleCritFamilies() -- same construction as
-// registry(), see its own doc comment.
+// Double-crit elements, keyed by leftSideKey, each with the role its canonical labels play.
 const std::map<std::string, CritMatch>& doubleCritRegistry() {
-    static const std::map<std::string, CritMatch> reg = [] {
-        std::map<std::string, CritMatch> m;
-        for (const auto& fam : doubleCritFamilies()) {
-            const MultiRepTemplate head = repTemplate(fam.repEncoding);
-            if (head.regions.size() != 1)
-                throw std::logic_error(
-                    "collections doubleCritRegistry: family rep must be single-region: '" +
-                    std::string(fam.repEncoding) + "'");
-            for (const auto& g : fam.groups)
-                for (const std::string& e : g.elements) {
-                    const KeyPerm kp = regionKeyPerm(parseLeftSide(e));
-                    if (kp.perm.size() != 2)
-                        throw std::logic_error("collections doubleCritRegistry: element must have "
-                                               "exactly two crit ports: '" + e + "'");
-                    std::vector<std::size_t> roleOfLabel(kp.perm.size());
-                    for (std::size_t j = 0; j < kp.perm.size(); ++j)
-                        roleOfLabel[kp.perm[j]] = j;
-                    if (!m.emplace(kp.key, CritMatch{g.offset, head, e, std::move(roleOfLabel)}).second)
-                        throw std::logic_error("collections doubleCritRegistry: duplicate left-side key '" +
-                                                kp.key + "' (from element '" + e + "')");
-                }
-        }
-        return m;
-    }();
+    static const std::map<std::string, CritMatch> reg = buildRegistry(
+        "doubleCritRegistry", doubleCritFamilies(), /*singleRegionRep=*/true,
+        [](const std::string& e, CritMatch& match) {
+            KeyPerm kp = regionKeyPerm(parseLeftSide(e));
+            if (kp.perm.size() != 2)
+                throw std::logic_error("collections doubleCritRegistry: element must have "
+                                       "exactly two crit ports: '" + e + "'");
+            match.roleOfLabel.resize(kp.perm.size());
+            for (std::size_t j = 0; j < kp.perm.size(); ++j)
+                match.roleOfLabel[kp.perm[j]] = j;
+            return std::move(kp.key);
+        });
     return reg;
 }
 
@@ -1332,8 +1214,11 @@ Component applyCritSwap(const Component& c, std::uint32_t R, const std::vector<B
 // 4/5-spot.
 // ---------------------------------------------------------------------------
 
-// Regions that are crit cells not already merged to a single boundary (so merging changes them).
-std::vector<std::uint32_t> enumerateCritCells(const Component& c) {
+// Regions made of nothing but crits, split across >= 2 boundaries (so merging changes them):
+// `specials` special points (0 for a crit cell, 1 for a special cell -- see that section below)
+// plus real membranes, 2 or 3 crits in all. Every membrane must be paired, and to a DISTINCT
+// pairing: an agnostic membrane, or two membranes paired to each other, disqualifies the region.
+std::vector<std::uint32_t> enumeratePortCells(const Component& c, int specials) {
     std::vector<std::uint32_t> out;
     if (c.dead)
         return out;
@@ -1343,65 +1228,66 @@ std::vector<std::uint32_t> enumerateCritCells(const Component& c) {
         if (reg.size() < 2)
             continue;  // already a single boundary (or empty): canonical, nothing to merge
 
-        // Exactly the crits: every token in the region is a membrane, at least two of them.
-        std::size_t membs = 0;
-        bool allMemb = true;
+        int membs = 0, found = 0;
+        bool ok = true;
         for (const auto& b : reg) {
             for (Token t : b) {
-                if (t != MEMB) {
-                    allMemb = false;
-                    break;
-                }
-                ++membs;
-            }
-            if (!allMemb)
-                break;
-        }
-        if (!allMemb || membs < 2 || membs > 3)
-            continue;  // only k=2 (C_[ab/) and k=3 (C_[abc/) are claimed collections
-
-        // All membranes paired (crits) with DISTINCT pairings -- none paired to each other or to
-        // this region itself (either would collapse two occurrences onto one pairing index).
-        std::set<int> pis;
-        bool ok = true;
-        for (std::uint32_t b = 0; b < reg.size() && ok; ++b)
-            for (std::uint32_t o = 0; o < reg[b].size(); ++o) {
-                const int pi = idx[R][b][o];
-                if (pi < 0 || !pis.insert(pi).second) {
+                if (t == MEMB) {
+                    ++membs;
+                } else if (isSpecialPoint(t)) {
+                    ++found;
+                } else {
                     ok = false;
                     break;
                 }
             }
-        if (!ok || pis.size() != membs)
+            if (!ok)
+                break;
+        }
+        // Only 2 or 3 crits in all are claimed collections (k=2 C_[ab/ and k=3 C_[abc/, or their
+        // special-point analogues).
+        if (!ok || found != specials || membs < 1 || membs + found < 2 || membs + found > 3)
             continue;
 
-        out.push_back(R);
+        // idx[R][b] holds one entry per MEMB of boundary b, so a boundary made only of the special
+        // point contributes none.
+        std::set<int> pis;
+        for (std::uint32_t b = 0; b < reg.size() && ok; ++b)
+            for (int pi : idx[R][b])
+                if (pi < 0 || !pis.insert(pi).second) {
+                    ok = false;
+                    break;
+                }
+        if (ok)
+            out.push_back(R);
     }
     return out;
 }
 
-// Merge a crit cell's boundaries into one [9..9] boundary, repairing pairings: each membrane
-// occurrence (in region-traversal order) becomes an occurrence of the single new boundary. No
-// region is deleted, so only region R's own boundary indices/occurrences move. Merging only
-// reduces R's body-part count, so the result is always a valid position.
-Component mergeCritCell(const Component& c, std::uint32_t R) {
+// Merge a crit or special cell's boundaries into one: its membranes (in region-traversal order),
+// then its special point if it has one -- kept as a literal token, never converted to MEMB, so its
+// identity is not lost. Each membrane's pairing is repointed to its occurrence in the new
+// boundary. No region is deleted, so only region R's own boundary indices/occurrences move, and
+// merging only reduces R's body-part count, so the result is always a valid position.
+Component mergeCell(const Component& c, std::uint32_t R) {
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> newOcc;
     std::uint32_t k = 0;
-    for (std::uint32_t b = 0; b < c.regions[R].size(); ++b)
-        for (std::uint32_t o = 0; o < c.regions[R][b].size(); ++o)
-            newOcc[{b, o}] = k++;  // every token in a crit cell is a membrane
+    Bnd special;
+    for (std::uint32_t b = 0; b < c.regions[R].size(); ++b) {
+        std::uint32_t occ = 0;
+        for (Token t : c.regions[R][b]) {
+            if (t == MEMB)
+                newOcc[{b, occ++}] = k++;
+            else if (isSpecialPoint(t))
+                special.assign(1, t);
+        }
+    }
 
     Component out;
     out.dead = c.dead;
     out.regions.reserve(c.regions.size());
-    for (std::uint32_t r = 0; r < c.regions.size(); ++r) {
-        if (r != R) {
-            out.regions.push_back(c.regions[r]);
-            continue;
-        }
-        Bnd merged(k, MEMB);
-        out.regions.push_back({std::move(merged)});
-    }
+    for (std::uint32_t r = 0; r < c.regions.size(); ++r)
+        out.regions.push_back(r == R ? std::vector<Bnd>{Bnd(k, MEMB) + special} : c.regions[r]);
 
     auto remap = [&](MRef m) -> MRef {
         if (m.region != R)
@@ -1447,102 +1333,9 @@ Component mergeCritCell(const Component& c, std::uint32_t R) {
 // pseudo-token (the scab has no separate identity worth keeping visible). A special point DOES
 // need to stay visible in the rep -- it IS the point genome/left-side analysis is tracking, so
 // erasing it would corrupt the very shape being classified -- so this merges the boundaries into
-// one WITHOUT compressing any token, mirroring mergeCritCell's mechanics (a literal boundary
+// one WITHOUT compressing any token, mirroring mergeCell's mechanics (a literal boundary
 // merge) rather than DisaPoint's (a token substitution).
 // ---------------------------------------------------------------------------
-
-// Regions that are k in {1,2} crit membranes plus a lone special point, split across >=2
-// boundaries (so merging changes them).
-std::vector<std::uint32_t> enumerateSpecialCells(const Component& c) {
-    std::vector<std::uint32_t> out;
-    if (c.dead)
-        return out;
-    const auto idx = c.pairIndex();
-    for (std::uint32_t R = 0; R < c.regions.size(); ++R) {
-        const auto& reg = c.regions[R];
-        if (reg.size() < 2)
-            continue;  // already a single boundary: canonical, nothing to merge
-
-        int membs = 0, specials = 0;
-        bool ok = true;
-        for (const auto& b : reg) {
-            for (Token t : b) {
-                if (t == MEMB) {
-                    ++membs;
-                } else if (isSpecialPoint(t)) {
-                    ++specials;
-                } else {
-                    ok = false;
-                    break;
-                }
-            }
-            if (!ok)
-                break;
-        }
-        if (!ok || specials != 1 || membs < 1 || membs > 2)
-            continue;  // only {1,2} real crits + exactly 1 special point is verified
-
-        // Every membrane must be validly paired to a DISTINCT host elsewhere (mirrors crit-cell's
-        // own distinct-pairing guard, generalized to k>1: an agnostic membrane, or two membranes
-        // paired to EACH OTHER within this region, disqualifies it). idx[R][b] holds one entry per
-        // MEMB in boundary b (Component::pairIndex()'s own numbering), so a boundary made only of
-        // the special point contributes no entries here and is skipped automatically.
-        std::set<int> pis;
-        bool pairOk = true;
-        for (std::uint32_t b = 0; b < reg.size() && pairOk; ++b)
-            for (int pi : idx[R][b]) {
-                if (pi < 0 || !pis.insert(pi).second) {
-                    pairOk = false;
-                    break;
-                }
-            }
-        if (!pairOk)
-            continue;
-
-        out.push_back(R);
-    }
-    return out;
-}
-
-// Merge a special cell's boundaries into one: all its crit membranes plus the one special point,
-// in any order -- mergeCritCell's own "ordering is a non-issue" argument applies identically here
-// (merging only ever collapses body parts, so the result is always drawable; canonicalizeFull's
-// existing rotation/reordering search resolves the residual freedom). Membrane pairings are
-// repointed to the new boundary exactly as mergeCritCell does; the special point stays a literal
-// token appended at the end, never converted to MEMB, so its identity is never lost.
-Component mergeSpecialCell(const Component& c, std::uint32_t R) {
-    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> newOcc;
-    std::uint32_t k = 0;
-    Token specialTok = 0;
-    for (std::uint32_t b = 0; b < c.regions[R].size(); ++b) {
-        std::uint32_t occ = 0;
-        for (Token t : c.regions[R][b]) {
-            if (t == MEMB)
-                newOcc[{b, occ++}] = k++;
-            else if (isSpecialPoint(t))
-                specialTok = t;
-        }
-    }
-
-    Bnd merged(k, MEMB);
-    merged.push_back(specialTok);
-
-    Component out;
-    out.dead = c.dead;
-    out.regions.reserve(c.regions.size());
-    for (std::uint32_t r = 0; r < c.regions.size(); ++r)
-        out.regions.push_back(r == R ? std::vector<Bnd>{merged} : c.regions[r]);
-
-    auto remap = [&](MRef m) -> MRef {
-        if (m.region != R)
-            return m;
-        return MRef{R, 0u, newOcc.at({m.boundary, m.occ})};
-    };
-    out.pairings.reserve(c.pairings.size());
-    for (const auto& pr : c.pairings)
-        out.pairings.push_back({remap(pr.first), remap(pr.second)});
-    return out;
-}
 
 // ---------------------------------------------------------------------------
 // Scab-cell congruity: the same "merge boundaries, offset 0" idea as the crit-cell family above,
@@ -1582,7 +1375,7 @@ std::vector<std::uint32_t> enumerateScabCells(const Component& c) {
 }
 
 // Merge a scab cell's boundaries into one boundary of k consecutive scabs. Scabs never appear in
-// pairings, so unlike mergeCritCell there is nothing to repoint.
+// pairings, so unlike mergeCell there is nothing to repoint.
 Component mergeScabCell(const Component& c, std::uint32_t R) {
     std::size_t k = 0;
     for (const auto& b : c.regions[R])
@@ -1663,6 +1456,12 @@ std::string& excludedRegistryKeyMutable() {
     return key;
 }
 
+// Testing/offline-tool hook -- see collections.hpp's setCandidateObserver doc comment.
+std::set<std::string>*& candidateObserverMutable() {
+    static std::set<std::string>* sink = nullptr;
+    return sink;
+}
+
 // True if `display` (a registry entry's own authored text) is the one entry currently excluded via
 // setExcludedRegistryKey -- used by every registry step (stepSingleCrit/stepDoubleCrit/
 // stepMultiRegion) to skip a match against that one entry during a leave-one-out necessity check.
@@ -1673,6 +1472,10 @@ bool isExcludedRegistryEntry(const std::string& display) {
 
 void setExcludedRegistryKey(const std::string& key) {
     excludedRegistryKeyMutable() = key;
+}
+
+void setCandidateObserver(std::set<std::string>* sink) {
+    candidateObserverMutable() = sink;
 }
 
 namespace {
@@ -1690,7 +1493,7 @@ namespace {
 // below.
 // Each of steps 1-4 (plus 1b) is REGION-LOCAL: a merge/swap only ever rewrites its OWN region's
 // content plus its OWN side of any pairing referencing that region (never another region's
-// content, never a pairing's OTHER side) -- see mergeCritCell/mergeSpecialCell/mergeScabCell/
+// content, never a pairing's OTHER side) -- see mergeCell/mergeCell/mergeScabCell/
 // applyCritSwap's own doc comments.
 // Regions are therefore independent within a step: every eligible candidate is found ONCE against
 // a snapshot of the position at the step's start, then ALL of them are applied in one batch
@@ -1739,50 +1542,43 @@ namespace {
 // call counts as if equally redundant, which this measurement disproves.
 // ---------------------------------------------------------------------------
 
-// Step 1: crit-cell congruity. Batch-applies every eligible merge found against a per-component
-// snapshot (see the section doc comment above for why this is safe). Returns whether anything
-// changed; `cur` is mutated in place, NOT yet re-normalized (callers normalizeQuick once after).
+// Steps 1, 1b and 2 share one shape: batch-apply every eligible merge found against a
+// per-component snapshot (see the section doc comment above for why this is safe). Returns whether
+// anything changed; `cur` is mutated in place, NOT yet re-normalized (the caller normalizeQuicks
+// once after). `markedKey` picks how the reduction is named in the mileage counters: by the
+// region's marked (port) form, or by its raw tokens.
+bool stepCells(Position& cur, std::vector<std::uint32_t> (*enumerate)(const Component&),
+               Component (*merge)(const Component&, std::uint32_t), bool markedKey) {
+    bool changed = false;
+    for (std::size_t ci = 0; ci < cur.components.size(); ++ci) {
+        const Component snapshot = cur.components[ci];
+        for (std::uint32_t R : enumerate(snapshot)) {
+            const std::vector<Bnd>& reg = snapshot.regions[R];
+            recordQuickReduction("[" + regionKey(markedKey ? markedRegion(reg) : reg) + "/");
+            cur.components[ci] = merge(cur.components[ci], R);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+// Step 1: crit-cell congruity.
 bool stepCritCell(Position& cur) {
-    bool changed = false;
-    for (std::size_t ci = 0; ci < cur.components.size(); ++ci) {
-        const Component snapshot = cur.components[ci];
-        for (std::uint32_t R : enumerateCritCells(snapshot)) {
-            recordQuickReduction("[" + regionKey(markedRegion(snapshot.regions[R])) + "/");
-            cur.components[ci] = mergeCritCell(cur.components[ci], R);
-            changed = true;
-        }
-    }
-    return changed;
+    return stepCells(
+        cur, [](const Component& c) { return enumeratePortCells(c, /*specials=*/0); }, mergeCell,
+        /*markedKey=*/true);
 }
 
-// Step 1b: special-cell congruity (see its own section doc comment above). Same batching pattern
-// as step 1 -- region-local, mergeSpecialCell only ever touches its own region's content plus the
-// one pairing referencing it.
+// Step 1b: special-cell congruity (see its own section doc comment above).
 bool stepSpecialCell(Position& cur) {
-    bool changed = false;
-    for (std::size_t ci = 0; ci < cur.components.size(); ++ci) {
-        const Component snapshot = cur.components[ci];
-        for (std::uint32_t R : enumerateSpecialCells(snapshot)) {
-            recordQuickReduction("[" + regionKey(snapshot.regions[R]) + "/");
-            cur.components[ci] = mergeSpecialCell(cur.components[ci], R);
-            changed = true;
-        }
-    }
-    return changed;
+    return stepCells(
+        cur, [](const Component& c) { return enumeratePortCells(c, /*specials=*/1); }, mergeCell,
+        /*markedKey=*/false);
 }
 
-// Step 2: scab-cell congruity. Same batching pattern as step 1.
+// Step 2: scab-cell congruity.
 bool stepScabCell(Position& cur) {
-    bool changed = false;
-    for (std::size_t ci = 0; ci < cur.components.size(); ++ci) {
-        const Component snapshot = cur.components[ci];
-        for (std::uint32_t R : enumerateScabCells(snapshot)) {
-            recordQuickReduction("[" + regionKey(snapshot.regions[R]) + "/");
-            cur.components[ci] = mergeScabCell(cur.components[ci], R);
-            changed = true;
-        }
-    }
-    return changed;
+    return stepCells(cur, enumerateScabCells, mergeScabCell, /*markedKey=*/false);
 }
 
 // Step 3: single-crit registry (S_1/S_2, C_3, C_4, S_5, S_6, S_7). Batch-applies every matching
@@ -1798,6 +1594,8 @@ bool stepSingleCrit(Position& cur, int& offset) {
     for (std::size_t ci = 0; ci < cur.components.size(); ++ci) {
         const Component snapshot = cur.components[ci];
         for (const auto& cand : enumerateCrits(snapshot)) {
+            if (candidateObserverMutable())
+                candidateObserverMutable()->insert(cand.leftKey);
             const auto it = registry().find(cand.leftKey);
             if (it == registry().end())
                 continue;
@@ -1819,6 +1617,8 @@ bool stepDoubleCrit(Position& cur, int& offset) {
     for (std::size_t ci = 0; ci < cur.components.size(); ++ci) {
         const Component snapshot = cur.components[ci];
         for (const auto& cand : enumerateDoubleCrits(snapshot)) {
+            if (candidateObserverMutable())
+                candidateObserverMutable()->insert(cand.leftKey);
             const auto it = doubleCritRegistry().find(cand.leftKey);
             if (it == doubleCritRegistry().end())
                 continue;
@@ -1854,10 +1654,14 @@ bool stepMultiRegion(Position& cur, int& offset) {
         Position bestPos;
         int bestOff = 0;
         const std::string curSer = serialize(cur);
-        const std::string curDisaSer = serialize(applyDisaPoints(cur));
+        // `cur` modulo DisaPoint compression, for the no-op test below. Left until a registry
+        // match actually needs it: most passes have none, and it costs a full canonicalization.
+        std::optional<std::string> curDisaSer;
         for (std::size_t ci = 0; ci < cur.components.size(); ++ci) {
             const Component& comp = cur.components[ci];
             for (const auto& cand : enumerateMultiCrits(comp)) {
+                if (candidateObserverMutable())
+                    candidateObserverMutable()->insert("M|" + cand.leftKey);
                 const auto it = multiRegistry().find(cand.leftKey);
                 if (it == multiRegistry().end())
                     continue;
@@ -1877,7 +1681,11 @@ bool stepMultiRegion(Position& cur, int& offset) {
                 // that lands on an equal position (S_80's "3A|37a8A" vs element "3A|37A8a" in a
                 // symmetric host: "3A|3B|37A8B" <-> "2A|2B|2C|AD|BE|7D8CE") only matches textually
                 // after compressing both.
-                if (s == curSer || serialize(applyDisaPoints(canon)) == curDisaSer)
+                if (s == curSer)
+                    continue;
+                if (!curDisaSer)
+                    curDisaSer = serialize(applyDisaPoints(cur));
+                if (serialize(applyDisaPoints(canon)) == *curDisaSer)
                     continue;
                 if (!found || s < bestSer) {
                     found = true;
@@ -1899,6 +1707,27 @@ bool stepMultiRegion(Position& cur, int& offset) {
 }
 
 }  // namespace
+
+std::set<std::string> candidateLeftSideKeys(const Position& p) {
+    // Same base form quickCanon matches steps 3-5 against (structural, DisaPoints decompressed).
+    const Position base = normalizeQuick(p);
+    std::set<std::string> out;
+    for (const auto& c : base.components) {
+        for (const auto& cand : enumerateCrits(c))
+            out.insert(cand.leftKey);
+        for (const auto& cand : enumerateDoubleCrits(c))
+            out.insert(cand.leftKey);
+        for (const auto& cand : enumerateMultiCrits(c))
+            out.insert("M|" + cand.leftKey);
+    }
+    return out;
+}
+
+std::string shapedLeftSideKey(const std::string& enc) {
+    if (enc.find('|') != std::string::npos)
+        return "M|" + multiLeftSideKey(enc);
+    return leftSideKey(enc);
+}
 
 std::set<std::string> registeredDoubleCritKeys() {
     std::set<std::string> out;
@@ -1925,8 +1754,7 @@ const std::map<std::string, long long>& quickReductionCounts() {
 QuickCanonResult quickCanon(const Position& p) {
     // Base form is structural (Hollow/Split/Triplet; DisaPoints stay decompressed -- step 6 below
     // compresses them once no crit-cell/scab-cell/registry opportunity remains) plus the 22==1
-    // rewrite. quickCanon always performs the reduction; the STALKS_COLLECTIONS toggle is applied
-    // by the caller (it chooses quickCanon vs the exact canonicalize pipeline).
+    // rewrite.
     Position cur = normalizeQuick(p);
     int offset = 0;
 

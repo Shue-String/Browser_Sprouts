@@ -23,7 +23,7 @@
  */
 
 import type { GameState, VertexId, EdgeId, RegionId, Region, Vertex, Edge, BoundaryEntry } from './types';
-import { VertexType, VertexVisualState } from './types';
+import { VertexVisualState } from './types';
 import type { SpherePoint } from '../math/sphere';
 import { normalize, slerp, arcsCross, sphereAngle, sphereCentroid, polylineLength, polylinesProperlyCross, cross } from '../math/sphere';
 import { UnionFind } from '../math/unionFind';
@@ -1891,12 +1891,12 @@ export function quadDeadStep(
       // Create merged vertices P and Q.
       state.vertices.set(p, {
         id: p, pos: { ...midAB },
-        type: VertexType.Dead, degree: 3, visual: VertexVisualState.Saturated,
+        degree: 3, visual: VertexVisualState.Saturated,
         isMidpoint: true,
       });
       state.vertices.set(q, {
         id: q, pos: { ...midCD },
-        type: VertexType.Dead, degree: 3, visual: VertexVisualState.Saturated,
+        degree: 3, visual: VertexVisualState.Saturated,
         isMidpoint: true,
       });
 

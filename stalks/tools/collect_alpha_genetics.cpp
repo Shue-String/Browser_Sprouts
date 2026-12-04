@@ -59,6 +59,7 @@
 #include <vector>
 
 using namespace stalks;
+using stalks_tools::setStrBare;
 
 namespace {
 
@@ -99,20 +100,6 @@ struct Entry {
     std::set<int> Z;
     std::vector<TChild> T;
 };
-
-// Comma-joined values, no wrapping braces/brackets -- for embedding directly inside a JSON array
-// literal (alpha_genome.cpp's genomeKey wraps the equivalent in "{...}" for the human-facing
-// genome-bucket key text).
-std::string setStrBare(const std::set<int>& s) {
-    std::string out;
-    bool first = true;
-    for (int v : s) {
-        if (!first) out += ",";
-        first = false;
-        out += std::to_string(v);
-    }
-    return out;
-}
 
 }  // namespace
 

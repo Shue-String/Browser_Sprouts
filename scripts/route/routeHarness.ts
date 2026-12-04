@@ -24,7 +24,7 @@ import type { SpherePoint } from '../../src/math/sphere';
 import { arcsProperlyCross } from '../../src/math/sphere';
 import { createInitialState, cloneState } from '../../src/model/gameState';
 import { applyMove } from '../../src/model/moves';
-import { encodePositionDecompressed, resolveMoveVertices } from '../../src/model/encoding';
+import { encodePositionDecompressed, resolveMoveVertices, resolvedMoveOf, stateCanon } from '../../src/model/encoding';
 import { analyze, canon, MoveKind } from '../../src/engine/stalks';
 import type { ChildInfo } from '../../src/engine/stalks';
 import { candidateStrokeStream, strokeCrossesEdges } from '../../src/model/strokeSynthesis';
@@ -32,8 +32,9 @@ import type { ResolvedMove } from '../../src/model/moveCodeParse';
 import { smoothStep, resampleAllEdges, resetActivityTimer } from '../../src/model/smooth';
 import { routedCandidates, allRoutedMoves } from '../../src/model/moveRouter';
 
-// Deterministic Math.random so a failing (game, move, child) can be replayed exactly.
-function mulberry32(a: number): () => number {
+/** mulberry32: a small seeded random-number generator, swapped in for Math.random so a failing
+ *  (game, move, child) can be replayed exactly from its seed. */
+export function mulberry32(a: number): () => number {
   return () => {
     a |= 0; a = (a + 0x6D2B79F5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
@@ -52,11 +53,11 @@ async function verifies(state: GameState, parsed: ResolvedMove, stroke: SpherePo
   } catch {
     return false;
   }
-  const text = encodePositionDecompressed(trial).text;
-  return (text === '' ? 'N' : await canon(text)) === targetCanon;
+  return (await stateCanon(trial)) === targetCanon;
 }
 
-const oldSynth: Synth = async (state, parsed, targetCanon) => {
+/** What the app runs for one child: its candidate strokes in order, first one that verifies. */
+export const pipelineSynth: Synth = async (state, parsed, targetCanon) => {
   for (const stroke of candidateStrokeStream(state, parsed)) {
     if (await verifies(state, parsed, stroke, targetCanon)) return stroke;
   }
@@ -70,7 +71,7 @@ const newSynth: Synth = async (state, parsed, targetCanon) => {
   return null;
 };
 
-const SYNTHS: Record<string, Synth> = { pipeline: oldSynth, new: newSynth };
+const SYNTHS: Record<string, Synth> = { pipeline: pipelineSynth, new: newSynth };
 
 /** Resulting canon -> one stroke reaching it, over moveRouter's allRoutedMoves (router alone). */
 export async function enumerateAll(state: GameState): Promise<Map<string, { v1: number; v2: number; stroke: SpherePoint[] }>> {
@@ -79,8 +80,7 @@ export async function enumerateAll(state: GameState): Promise<Map<string, { v1: 
     if (strokeCrossesEdges(state, mv.stroke)) continue;
     const trial = cloneState(state);
     try { applyMove(trial, mv); } catch { continue; }
-    const text = encodePositionDecompressed(trial).text;
-    const c = text === '' ? 'N' : await canon(text);
+    const c = await stateCanon(trial);
     if (!reach.has(c)) reach.set(c, mv);
   }
   return reach;
@@ -124,11 +124,7 @@ export function loadState(raw: any): GameState {
 export function parsedFor(state: GameState, child: ChildInfo): ResolvedMove | null {
   if (!child.move || child.move.kind === MoveKind.InteriorPseudo) return null;
   const r = resolveMoveVertices(state, child.move);
-  if (!r) return null;
-  return {
-    token: '', checkEncoding: null, lo: r.v1, hi: r.v2, loSub: null, hiSub: null,
-    parallel: false, parens: null, brackets: r.brackets ?? null,
-  };
+  return r && resolvedMoveOf(r);
 }
 
 async function main(): Promise<void> {

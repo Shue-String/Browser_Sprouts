@@ -26,7 +26,7 @@
 import type { OccurrenceMap } from './occurrenceMap';
 import type { GameState, VertexId } from '../model/types';
 import { VertexType } from '../model/types';
-import { classifyVertexFull } from '../model/encoding';
+import { classifyAllVertices } from '../model/encoding';
 
 /** One boundary walk of a face, as the cyclic sequence of VertexIds along it (a joint appears
  *  twice; pseudo-vertices are excluded). Direction as given by the source. */
@@ -99,16 +99,8 @@ export function engineFaces(map: OccurrenceMap): Face[] {
  * Assumes recomputeRegions has run (state.regions is current).
  */
 export function geometryFaces(state: GameState): Face[] {
-  // classifyVertexFull, not the stored v.type — the latter is only a cached approximation
-  // (see encoding.ts's own doc comment on classifyVertexFull) that can go stale relative to
-  // the CURRENT region structure. The encoder always reclassifies fresh, so this check must
-  // too, or it can double-count/drop a vertex the encoder itself handles correctly (found via
-  // the M6 soundness sweep, project_encoding_canon_rework).
-  const types = new Map<VertexId, VertexType>();
-  for (const v of state.vertices.values()) {
-    if (v.isPseudo) continue;
-    types.set(v.id, classifyVertexFull(v.id, state));
-  }
+  // Classified fresh against the CURRENT region structure, exactly as the encoder does.
+  const types = classifyAllVertices(state);
 
   const faces: Face[] = [];
   for (const region of state.regions.values()) {

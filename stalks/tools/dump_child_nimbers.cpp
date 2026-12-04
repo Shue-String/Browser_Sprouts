@@ -8,6 +8,7 @@
 
 #include "graph.hpp"
 #include "position.hpp"
+#include "tool_util.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -18,18 +19,9 @@
 #include <vector>
 
 using namespace stalks;
+using stalks_tools::csvField;
 
 namespace {
-
-void csvField(std::string& out, const std::string& s) {
-    // Encodings contain commas -> always quote; double any embedded quotes.
-    out += '"';
-    for (char c : s) {
-        if (c == '"') out += '"';
-        out += c;
-    }
-    out += '"';
-}
 
 struct Row {
     std::string enc;

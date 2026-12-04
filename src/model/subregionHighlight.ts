@@ -86,7 +86,7 @@ export function buildSubregionHighlight(
     });
 
     const cells = [...assigned.entries()].map(([vertexId, hue]) => ({ vertexId, hue }));
-    return { cells, regionId: r.id, outerBoundaryIdx: outerIdx, originV1: v1, originV2: v2 };
+    return { cells, regionId: r.id, outerBoundaryIdx: outerIdx };
   };
 
   // Primary: find a region whose single boundary contains BOTH v1 and v2.

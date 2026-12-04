@@ -1,7 +1,6 @@
 import { createInitialState, cloneState } from './model/gameState';
 import { applyMove, recomputeRegions } from './model/moves';
-import { encodePosition, encodePositionDecompressed, canonicalEncoding, resolveMoveVertices, classifyVertexFull, trackedLayout } from './model/encoding';
-import type { ResolvedMoveVertices } from './model/encoding';
+import { encodePosition, encodePositionDecompressed, canonicalEncoding, resolveMoveVertices, resolvedMoveOf, stateCanon, classifyVertexFull, trackedLayout } from './model/encoding';
 import { VertexType } from './model/types';
 import type { EncodingResult } from './model/encoding';
 import { computeMoveCode, computeEnclosureSideColoring, computeEnclosureCoverage } from './model/moveCode';
@@ -10,12 +9,11 @@ import { parseMoveSequence, rawResolvedMove } from './model/moveCodeParse';
 import type { ResolvedMove } from './model/moveCodeParse';
 import { synthesizeMove, appliedMoveMatches, computeRecreateHints, strokeReproduces, applyTrial } from './model/recreate';
 import type { RecreateHints } from './model/recreate';
-import { rawRouteOf } from './model/moveRouter';
 import { strokeCrossesEdges, candidateStrokes, candidateStrokeStream } from './model/strokeSynthesis';
 import { drawOriginVertex } from './model/drawOrigin';
 import { computerMoveOrder } from './model/computerPlayer';
 import type { ComputerStrength, ValuationStats } from './model/computerPlayer';
-import { allRoutedMoves } from './model/moveRouter';
+import { allRoutedMoves, rawRouteOf } from './model/moveRouter';
 import { moveLog } from './debug/moveLog';
 import { DEBUG } from './debug/flags';
 import { smoothStep, smoothStepDrag, resampleAllEdges, lastMaxMovement, resetActivityTimer } from './model/smooth';
@@ -41,20 +39,15 @@ import { initCollect } from './ui/collect';
 import { initTTree } from './ui/ttree';
 import { initGenomes } from './ui/genomes';
 import { pickSaveTarget } from './ui/saveFile';
-import { canon as canonEncoding, preloadModule, canonSync, UNKNOWN_VALUE } from './engine/stalks';
-import { recordEdge, loadMasterSeed, loadQuickMasterSeed } from './model/positionCache';
+import { escapeHtml } from './ui/html';
+import { canon as canonEncoding, preloadModule, canonSync, canonReady, UNKNOWN_VALUE } from './engine/stalks';
+import { recordEdge } from './model/positionCache';
 
 // Kick off the WASM module load immediately (independent of the Tracked Encoding toggle) so
 // canonSync()-backed gates (e.g. deadRegions' commitIfEncodingPreserved) have a real chance of
 // being engine-backed rather than falling back to the plain string compare. See M6 in
 // project_encoding_canon_rework.
 preloadModule();
-
-// Fire-and-forget: seeds positionCache.meta from the precomputed master-save dump so the Position
-// Browser doesn't have to recompute large, already-solved positions from scratch. The quick-canon
-// counterpart seeds the Position Browser's quick-canon move-bound display for the same size range.
-loadMasterSeed();
-loadQuickMasterSeed();
 
 const INITIAL_SPOTS    = 6;
 const DRAG_SENSITIVITY = 0.005;
@@ -65,9 +58,6 @@ const PANEL_WIDTH      = 440;
 
 // Whether the wide side-panel layout is currently active. Set by syncLayoutMode().
 let isWide = false;
-// The last live-position encoding the panel was auto-navigated to — used to only re-navigate
-// when the game position actually changes, rather than every animation frame (which would
-// stomp on manual browsing/typing in the address bar).
 /**
  * The live position as the Position Browser should analyse it: the DECOMPRESSED encoding. A
  * compressed DisaPoint ('3') re-expands inside the engine one of two ways, and the board may hold
@@ -76,6 +66,9 @@ let isWide = false;
  * and the hover oracle line up with the board (resolveMoveVertices already assumes this form).
  */
 function liveAnalysisText(s: GameState): string { return encodePositionDecompressed(s).text || 'N'; } // '' = no live spots; the engine spells that 'N'
+// The last live-position encoding the panel was auto-navigated to — used to only re-navigate
+// when the game position actually changes, rather than every animation frame (which would
+// stomp on manual browsing/typing in the address bar).
 let lastNotifiedLiveEnc: string | null = null;
 
 // ---------------------------------------------------------------------------
@@ -154,6 +147,8 @@ function wireCharHover(el: HTMLElement, infoOf: () => { vertexIds: number[]; edg
 
 /** Replace `el`'s content with one span per character of `text`, indexed for wireCharHover. */
 function renderCharSpans(el: HTMLElement, text: string): void {
+  // Called every rendered frame: leave the spans alone when they already spell `text`.
+  if (el.childElementCount === text.length && el.textContent === text) return;
   el.innerHTML = '';
   text.split('').forEach((ch, idx) => {
     const span = document.createElement('span');
@@ -171,9 +166,12 @@ wireCharHover(bottomBarText, () => lastCharInfo);
 // `found` is the verified stroke for `targetEnc` (drawn dashed, and what a double-click on that
 // same child commits); for an unreachable child, `failRing` rings its endpoints and `failCandidates`
 // shows what was tried (both debug-gated).
+/** A stroke between two live vertices: found by synthesis, ready to preview or commit. */
+interface PlannedStroke { v1: number; v2: number; stroke: SpherePoint[] }
+
 let movePreview: {
   targetEnc: string;
-  found: { v1: number; v2: number; stroke: SpherePoint[] } | null;
+  found: PlannedStroke | null;
   failRing: number[] | null;
   failCandidates: { stroke: SpherePoint[]; legal: boolean }[] | null;
 } | null = null;
@@ -210,16 +208,7 @@ function maybeStartPrecompute(): void {
   void precomputeChildrenMoves(targets);
 }
 
-/**
- * Canonical identity of a trial position, comparable with canon() of an engine child's enc. Uses
- * the DECOMPRESSED encoding (see synthesizeVerifiedMove), and maps the encoder's empty string for
- * a fully dead position to the engine's own spelling of it, "N".
- */
-async function trialCanonOf(trial: GameState): Promise<string> {
-  const text = encodePositionDecompressed(trial).text;
-  return text === '' ? 'N' : canonEncoding(text);
-}
-let attemptedResultCanons = new Map<string, { v1: number; v2: number; stroke: SpherePoint[] }>();
+let attemptedResultCanons = new Map<string, PlannedStroke>();
 
 async function precomputeChildrenMoves(targets: MovePreviewTarget[]): Promise<void> {
   const myGen = ++childrenBatchGen;
@@ -243,7 +232,7 @@ async function precomputeChildrenMoves(targets: MovePreviewTarget[]): Promise<vo
     if (!resolved) continue;
     const target = await canonEncoding(t.targetEnc);
     if (results.has(target)) continue;
-    for (const stroke of candidateStrokeStream(state, parsedFromResolved(resolved))) {
+    for (const stroke of candidateStrokeStream(state, resolvedMoveOf(resolved))) {
       if (!(await yieldOk())) return;
       backgroundTrials++;
       if ((await tryStroke(resolved.v1, resolved.v2, stroke, results)) === target) break;
@@ -267,21 +256,13 @@ let backgroundTrials = 0;
  * it reaches — recorded in `cache` as a stroke for that child, first stroke wins — or null when the
  * stroke is illegal. Shared by the background children pass and hover verification.
  */
-async function tryStroke(v1: number, v2: number, stroke: SpherePoint[], cache: Map<string, { v1: number; v2: number; stroke: SpherePoint[] }>): Promise<string | null> {
+async function tryStroke(v1: number, v2: number, stroke: SpherePoint[], cache: Map<string, PlannedStroke>): Promise<string | null> {
   strokeTrials++;
   const trial = applyTrial(state, v1, v2, stroke);
   if (!trial) return null;
-  const reached = await trialCanonOf(trial);
+  const reached = await stateCanon(trial);
   if (!cache.has(reached)) cache.set(reached, { v1, v2, stroke });
   return reached;
-}
-
-/** A ResolvedMove for candidate synthesis from an engine move translated to live vertices. */
-function parsedFromResolved(resolved: ResolvedMoveVertices): ResolvedMove {
-  return {
-    token: '', checkEncoding: null, lo: resolved.v1, hi: resolved.v2, loSub: null, hiSub: null,
-    parallel: false, parens: null, brackets: resolved.brackets ?? null,
-  };
 }
 
 setMoveCallbacks({
@@ -328,7 +309,7 @@ async function playTargetMove(target: MovePreviewTarget, stillWanted: () => bool
   if (confirmHold || edgeDraw) { timer?.note('skipped: another draw under way'); return false; }
   const historyAtClick = history.length;
   const legalNow = (s: { stroke: SpherePoint[] }): boolean => !strokeCrossesEdges(state, s.stroke);
-  const found = (r: { v1: number; v2: number; stroke: SpherePoint[] } | null): string => r ? 'found' : 'miss';
+  const found = (r: PlannedStroke | null): string => r ? 'found' : 'miss';
   // Hold the board from the click until the draw starts, and route the stroke against the points
   // as they stand now — the hover's stroke (and the background cache's) were routed against
   // wherever the points were back then. Those stand in only if no fresh stroke verifies.
@@ -336,14 +317,15 @@ async function playTargetMove(target: MovePreviewTarget, stillWanted: () => bool
   wake();
   let drawn: Promise<boolean> | null = null;
   try {
-    let resolved: { v1: number; v2: number; stroke: SpherePoint[] } | null = await timed(timer, '  stroke search (fresh)',
+    let resolved: PlannedStroke | null = await timed(timer, '  stroke search (fresh)',
       () => synthesizeVerifiedMove(target, true).then(r => r.kind === 'found' ? r : null), found);
     if (!resolved) {
       const hovered = movePreview?.targetEnc === target.targetEnc ? movePreview.found : null;
+      // Only the background cache can add anything now: re-running the candidate search would try
+      // the same deterministic candidates on the same held board and miss the same way.
       resolved = hovered && legalNow(hovered)
         ? hovered
-        : await timed(timer, '  stroke search (cached)',
-          () => synthesizeVerifiedMove(target).then(r => r.kind === 'found' ? r : null), found);
+        : await timed(timer, '  cache lookup', () => cachedStroke(target.targetEnc), found);
     }
     if (!resolved && walk) resolved = await timed(timer, '  routed walk', () => routedStrokeFor(walk, target.targetEnc), found);
     // Synthesis awaits the WASM canon, so a move can land (or the panel leave live) before we
@@ -372,8 +354,8 @@ async function playTargetMove(target: MovePreviewTarget, stillWanted: () => bool
  * background pass isn't there to cover it.
  */
 interface RoutedWalk {
-  found: Map<string, { v1: number; v2: number; stroke: SpherePoint[] }>;
-  moves: Generator<{ v1: number; v2: number; stroke: SpherePoint[] }>;
+  found: Map<string, PlannedStroke>;
+  moves: Generator<PlannedStroke>;
 }
 
 function routedWalk(): RoutedWalk {
@@ -381,7 +363,7 @@ function routedWalk(): RoutedWalk {
 }
 
 /** A legal stroke reaching `targetEnc`, walking on as far as needed; null if none does. */
-async function routedStrokeFor(walk: RoutedWalk, targetEnc: string): Promise<{ v1: number; v2: number; stroke: SpherePoint[] } | null> {
+async function routedStrokeFor(walk: RoutedWalk, targetEnc: string): Promise<PlannedStroke | null> {
   const target = await canonEncoding(targetEnc);
   for (;;) {
     const hit = walk.found.get(target);
@@ -397,6 +379,15 @@ type SynthesizeResult =
   | { kind: 'found'; v1: number; v2: number; stroke: SpherePoint[] }
   | { kind: 'unreachable'; v1: number; v2: number; candidates: { stroke: SpherePoint[]; legal: boolean }[] }
   | { kind: 'unresolved' };
+
+/**
+ * A stroke from the background cache (see precomputeChildrenMoves) reaching `targetEnc` — re-checked
+ * against the current drawing, since layout physics may have moved things since it was verified.
+ */
+async function cachedStroke(targetEnc: string): Promise<PlannedStroke | null> {
+  const hit = attemptedResultCanons.get(await canonEncoding(targetEnc));
+  return hit && !strokeCrossesEdges(state, hit.stroke) ? hit : null;
+}
 
 /**
  * Synthesize→verify, same discipline as recreate.ts's synthesizeMove: try every candidate
@@ -422,18 +413,16 @@ type SynthesizeResult =
  * stroke returned is routed against the points as they stand now.
  */
 async function synthesizeVerifiedMove(target: MovePreviewTarget, fresh = false): Promise<SynthesizeResult> {
-  // A stroke from the background cache (see precomputeChildrenMoves) — re-checked against the
-  // current drawing, since layout physics may have moved things since it was verified. Checked
-  // first: when the pass has covered this child, the hover is instant.
+  // Checked first: when the background pass has covered this child, the hover is instant.
   const cached = async (): Promise<SynthesizeResult | null> => {
-    const hit = attemptedResultCanons.get(await canonEncoding(target.targetEnc));
-    return hit && !strokeCrossesEdges(state, hit.stroke) ? { kind: 'found', ...hit } : null;
+    const hit = await cachedStroke(target.targetEnc);
+    return hit ? { kind: 'found', ...hit } : null;
   };
   const early = fresh ? null : await cached();
   if (early) return early;
   const resolved = resolveMoveVertices(state, target.move);
   if (!resolved) return (fresh ? null : await cached()) ?? { kind: 'unresolved' };
-  const parsed = parsedFromResolved(resolved);
+  const parsed = resolvedMoveOf(resolved);
   const targetCanon = await canonEncoding(target.targetEnc);
   const candidates: { stroke: SpherePoint[]; legal: boolean }[] = [];
   for (const stroke of candidateStrokeStream(state, parsed)) {
@@ -472,8 +461,6 @@ let   camera: RotationMatrix = identityRotation();
   moveLog,
   renderer,
   tracked,
-  get trackedEnabled() { return trackedCheckEnabled; },
-  get pendingTracked() { return pendingTrackedCheck; },
   runTrackedCheck: () => runPendingTrackedCheck(),
   /** Dev aid: force the tracked believed-encoding panel into a given state (M5 diagnostics). */
   showTrackedPanel: (o: { mismatch: boolean; engineKey?: string; geometryKey?: string } | null) =>
@@ -485,7 +472,7 @@ let   camera: RotationMatrix = identityRotation();
   },
   /** The canonical position string — the invariant dead-region surgery must preserve. */
   encode() { return canonicalEncoding(state); },
-  applyMove: (v1: number, v2: number, stroke: unknown[]) => applyMove(state, { v1, v2, stroke: stroke as SpherePoint[] }),
+  applyMove: (v1: number, v2: number, stroke: unknown[]) => applyMove(state, { v1, v2, stroke: stroke as SpherePoint[] }, true),
   /** Dev aid: full commit pipeline (history snapshot + applyMove + afterMoveCommitted), so a
    *  console-driven move behaves like a real one (tracked-check scheduling, committedMoves, etc). */
   commitMove(v1: number, v2: number, stroke: unknown[]) {
@@ -736,26 +723,29 @@ updateTurnIndicator();
 const BOUNDARY_Z_THRESHOLD = 0.80;
 const RECENTER_SPEED = Math.PI / 0.5;
 
-let recenterAxis: SpherePoint | null = null;
 let recenterAngleLeft = 0;
 
-function startRecenter(): void {
+/**
+ * Where the live vertex nearest the back of the sphere sits in camera space (degree < 3 only, the
+ * ones a player may still need to reach), and the axis that tips it back toward the viewer. Null
+ * when none is past BOUNDARY_Z_THRESHOLD.
+ */
+function worstVertexTilt(): { maxZ: number; axis: SpherePoint } | null {
   let maxZ = -Infinity;
-  let worstCamPos: SpherePoint | null = null;
-
+  let worst: SpherePoint | null = null;
   for (const v of state.vertices.values()) {
     if (v.isPseudo || v.degree >= 3) continue;
     const cp = rotateSpherePoint(v.pos, camera);
-    if (cp.z > maxZ) { maxZ = cp.z; worstCamPos = cp; }
+    if (cp.z > maxZ) { maxZ = cp.z; worst = cp; }
   }
+  if (!worst || maxZ <= BOUNDARY_Z_THRESHOLD) return null;
+  const xyLen = Math.sqrt(worst.x ** 2 + worst.y ** 2);
+  return xyLen < 1e-9 ? null : { maxZ, axis: { x: -worst.y / xyLen, y: worst.x / xyLen, z: 0 } };
+}
 
-  if (!worstCamPos || maxZ <= BOUNDARY_Z_THRESHOLD) return;
-
-  const xyLen = Math.sqrt(worstCamPos.x ** 2 + worstCamPos.y ** 2);
-  if (xyLen < 1e-9) return;
-
-  recenterAxis      = { x: -worstCamPos.y / xyLen, y: worstCamPos.x / xyLen, z: 0 };
-  recenterAngleLeft = Math.acos(BOUNDARY_Z_THRESHOLD) - Math.acos(Math.min(1, maxZ));
+function startRecenter(): void {
+  const tilt = worstVertexTilt();
+  recenterAngleLeft = tilt ? Math.acos(BOUNDARY_Z_THRESHOLD) - Math.acos(Math.min(1, tilt.maxZ)) : 0;
 }
 
 // Resize listener + initial layout sync are wired later, once the wide-panel toggle
@@ -966,22 +956,37 @@ function undoLast(recordRedo = false): void {
   // reach afterMoveCommitted, so they never push a moveSeqLog entry either -- only pop the log for
   // an entry that actually completed (see HistoryEntry's own doc comment for the bug this avoids).
   if (top.committed) moveSeqLog.pop();
+  afterHistoryJump();
+}
+
+/**
+ * `state` was just replaced wholesale by another point in the game (undo, redo): drop whatever was
+ * animating on the old board and bring everything that follows the position back in step. The
+ * forward-only tracked map can't rewind in place, but it CAN be rebuilt by replaying every
+ * still-committed move (resyncTracked).
+ */
+function afterHistoryJump(): void {
   pendingCollapse = null;
   generalCollapseFocus = null;
-  // The forward-only tracked map can't rewind in place, but it CAN be rebuilt from scratch
-  // by replaying every still-committed move (Catch D, project_encoding_canon_rework M6):
-  // mark desynced immediately (safe default while the replay is in flight), then let
-  // resyncTrackedFromHistory() un-desync it if the replay fully matches. If it doesn't
-  // (or the module isn't loaded / toggle is off), it just stays desynced as before.
-  pendingTrackedCheck = null;
-  tracked.markDesynced();
-  updateTrackedPanel(null);
-  void resyncTrackedFromHistory();
+  resyncTracked();
   input.pointerCancel();
   turnChanged();
   updateUndoButton();
   updateMoveSeq();
   wake();
+}
+
+/**
+ * Rebuild the tracked map after `state` jumped (Catch D, project_encoding_canon_rework M6): mark it
+ * desynced -- the safe default while the replay is in flight -- and let resyncTrackedFromHistory
+ * un-desync it if the whole replay matches. If it doesn't (or the module isn't loaded / the toggle
+ * is off), it just stays desynced.
+ */
+function resyncTracked(): void {
+  pendingTrackedCheck = null;
+  tracked.markDesynced();
+  updateTrackedPanel(null);
+  void resyncTrackedFromHistory();
 }
 
 /** Replay the most recently undone move (the Sync-mode forward arrow). Mirrors undoLast in reverse:
@@ -993,18 +998,7 @@ function redoLast(): void {
   history.push(entry.historyEntry);
   moveSeqLog.push(entry.moveLogEntry);
   Object.assign(state, entry.postState);
-  pendingCollapse = null;
-  generalCollapseFocus = null;
-  // Same forward-only-tracked-map rebuild as undo: mark desynced, then replay from scratch.
-  pendingTrackedCheck = null;
-  tracked.markDesynced();
-  updateTrackedPanel(null);
-  void resyncTrackedFromHistory();
-  input.pointerCancel();
-  turnChanged();
-  updateUndoButton();
-  updateMoveSeq();
-  wake();
+  afterHistoryJump();
 }
 
 /**
@@ -1014,10 +1008,7 @@ function redoLast(): void {
  * Snapshots `history` at the start so a new move made while this is still in flight (a handful of
  * awaited WASM calls) can't pull the rug out from under it; if that race does happen, the newer
  * move's own onMoveSettled call simply supersedes whatever this leaves behind (tracked.map is
- * always "last write wins"). NOT built for load (Catch D remains open there): a loaded save has
- * only its final geometry, not the intermediate per-move states this replay needs to derive each
- * move's generated-midpoint vertex — reconstructing those would mean re-deriving the whole game
- * via move synthesis (Recreate-style), a separate, heavier undertaking.
+ * always "last write wins"). Load uses it too: a save carries its per-move history.
  */
 async function resyncTrackedFromHistory(): Promise<void> {
   if (!trackedCheckEnabled) return;
@@ -1126,7 +1117,7 @@ function pushHistorySnapshot(): void {
  *  dev aid) exactly as live input does: undo snapshot, applyMove, then afterMoveCommitted. */
 function commitStroke(v1: number, v2: number, stroke: SpherePoint[]): void {
   pushHistorySnapshot();
-  applyMove(state, { v1, v2, stroke });
+  applyMove(state, { v1, v2, stroke }, true);
   // Double-check: neither half of the committed move (the last two edges made) crosses an edge.
   for (const eid of [state.nextEdgeId - 2, state.nextEdgeId - 1]) {
     const e = state.edges.get(eid);
@@ -1262,12 +1253,10 @@ function afterMoveCommitted(v1: number, v2: number, stroke: SpherePoint[]): void
     // Debug-unlock detection: only live play counts (not Recreate playback), and only from a
     // fresh 4-spot game — any move off the target sequence's prefix resets the streak.
     if (!recreateActive && !debugUnlocked && currentSpotCount === DEBUG_UNLOCK_SPOTS) {
-      const idx = liveUnlockTokens.length;
-      if (idx < DEBUG_UNLOCK_SEQUENCE.length && raw === DEBUG_UNLOCK_SEQUENCE[idx]) {
-        liveUnlockTokens.push(raw);
-        if (liveUnlockTokens.length === DEBUG_UNLOCK_SEQUENCE.length) unlockDebugMode();
+      if (raw === DEBUG_UNLOCK_SEQUENCE[unlockProgress]) {
+        if (++unlockProgress === DEBUG_UNLOCK_SEQUENCE.length) unlockDebugMode();
       } else {
-        liveUnlockTokens.length = 0;
+        unlockProgress = 0;
       }
     }
     if (showEnclosureSides) {
@@ -1428,7 +1417,6 @@ let manualRecenterTarget: SpherePoint | null = null;
 
 function startManualRecenter(worldTarget: SpherePoint): void {
   manualRecenterTarget = worldTarget;
-  recenterAxis = null;
   recenterAngleLeft = 0;
   wake();
 }
@@ -1521,14 +1509,12 @@ debugBtn.addEventListener('click', e => {
 // ---------------------------------------------------------------------------
 
 const DEBUG_UNLOCK_SPOTS = 4;
-// Vertex-ID move tokens: up-loop, up-loop, down-loop, down-loop, left-right, left-right.
+// Raw vertex-ID move tokens, in order.
 const DEBUG_UNLOCK_SEQUENCE = ['-4X-4[]', '-2X-2[]', '-3X-1', '-3X-1[]'];
 
 let debugUnlocked = false;
-// Raw (untagged) vertex-ID tokens for the CURRENT live game, used only to detect the unlock
-// sequence — kept separate from moveSeqLog's moveSeqRaw field because that field may carry the
-// Sequence Verifier's {encoding} suffix, which would break an exact string match here.
-let liveUnlockTokens: string[] = [];
+// How many leading tokens of DEBUG_UNLOCK_SEQUENCE the current live game has matched so far.
+let unlockProgress = 0;
 
 function unlockDebugMode(): void {
   if (debugUnlocked) return;
@@ -1702,23 +1688,15 @@ function loadGameState(save: SaveFileV2): void {
     moveSeqLog.push({ moveSeq: base, moveSeqRaw: base, moveSeqTagged: tagged, moveSeqRawTagged: tagged });
   });
   moveLog.length = 0; // the debug region-trace log starts over with the loaded game
-  liveUnlockTokens.length = 0;
+  unlockProgress = 0;
   currentSpotCount = deserialized.currentSpotCount;
   camera = deserialized.camera;
   pendingCollapse = null;
   generalCollapseFocus = null;
   subregionOverlay = null;
   proposedArc = null;
-  recenterAxis = null;
   recenterAngleLeft = 0;
-  // A save now carries full per-move history, so it can be verified the same way undo does:
-  // mark desynced immediately (safe default while the replay is in flight), then let
-  // resyncTrackedFromHistory() walk `history` through the WASM engine and un-desync it if the
-  // whole replay matches (falls back to staying desynced if the module isn't loaded yet).
-  pendingTrackedCheck = null;
-  tracked.markDesynced();
-  updateTrackedPanel(null);
-  void resyncTrackedFromHistory();
+  resyncTracked(); // a save carries full per-move history, so it replays the same way undo does
   input.pointerCancel();
   renderer.resetRegionColors();
   updateMoveSeq();
@@ -1844,14 +1822,23 @@ tuningReset.addEventListener('click', () => {
 // Toggle listeners
 // ---------------------------------------------------------------------------
 
-// Projection
-const projCheckbox = document.getElementById('proj-checkbox') as HTMLInputElement;
-projCheckbox.addEventListener('change', () => {
-  renderer.projection = projCheckbox.checked ? 'rect' : 'lambert';
-  wake();
-});
+/**
+ * Wire a checkbox toggle. `apply` gets the box's state straight away (a reload can keep a box
+ * ticked, so the variable it drives must start in step) and again on every change, which also
+ * wakes the frame loop. `apply` runs during module setup, so it may only touch what is declared
+ * above its call.
+ */
+function bindToggle(id: string, apply: (on: boolean) => void): HTMLInputElement {
+  const box = document.getElementById(id) as HTMLInputElement;
+  apply(box.checked);
+  box.addEventListener('change', () => { apply(box.checked); wake(); });
+  return box;
+}
 
-// Shrink dead regions (default on)
+// Projection
+bindToggle('proj-checkbox', on => { renderer.projection = on ? 'rect' : 'lambert'; });
+
+// Shrink dead regions (default on). Read straight off the box wherever it matters.
 const shrinkCheckbox = document.getElementById('shrink-checkbox') as HTMLInputElement;
 shrinkCheckbox.addEventListener('change', () => {
   if (shrinkCheckbox.checked) { collapseOffNote.classList.remove('visible'); checkForCollapses(); }
@@ -1859,42 +1846,32 @@ shrinkCheckbox.addEventListener('change', () => {
 });
 
 // Region colors
-const rgnCheckbox = document.getElementById('rgn-checkbox') as HTMLInputElement;
-let showRegions   = false;
-rgnCheckbox.addEventListener('change', () => { showRegions = rgnCheckbox.checked; wake(); });
+let showRegions = false;
+bindToggle('rgn-checkbox', on => { showRegions = on; });
 
 // Midpoints
-const midCheckbox = document.getElementById('mid-checkbox') as HTMLInputElement;
 let showMidpoints = false;
-midCheckbox.addEventListener('change', () => { showMidpoints = midCheckbox.checked; wake(); });
+bindToggle('mid-checkbox', on => { showMidpoints = on; });
 
 // Vertex IDs
-const labelCheckbox = document.getElementById('label-checkbox') as HTMLInputElement;
-let showVertexIds   = false;
-labelCheckbox.addEventListener('change', () => { showVertexIds = labelCheckbox.checked; wake(); });
+let showVertexIds = false;
+bindToggle('label-checkbox', on => { showVertexIds = on; });
 
 // Splice angle debug: live blue/green/red departure-bearing rays while drawing into/out of a degree-2 vertex
-const spliceAngleCheckbox = document.getElementById('splice-angle-checkbox') as HTMLInputElement;
-spliceAngleCheckbox.addEventListener('change', () => { input.showSpliceAngles = spliceAngleCheckbox.checked; wake(); });
+bindToggle('splice-angle-checkbox', on => { input.showSpliceAngles = on; });
 
 // Enclosure side coloring: after a split move, ring the two new regions' vertices red/blue
-const enclosureSidesCheckbox = document.getElementById('enclosure-sides-checkbox') as HTMLInputElement;
 let showEnclosureSides = false;
 let lastEnclosureSideColors: Map<VertexId, 'red' | 'blue'> | undefined;
 let lastEnclosureCoverage: { pos: SpherePoint; side: 'arc' | 'other' | 'none' }[] | undefined;
-enclosureSidesCheckbox.addEventListener('change', () => {
-  showEnclosureSides = enclosureSidesCheckbox.checked;
-  if (!showEnclosureSides) { lastEnclosureSideColors = undefined; lastEnclosureCoverage = undefined; }
-  wake();
+bindToggle('enclosure-sides-checkbox', on => {
+  showEnclosureSides = on;
+  if (!on) { lastEnclosureSideColors = undefined; lastEnclosureCoverage = undefined; }
 });
 
 // Region diagnostic: color-coded boundary edges + per-vertex wedge rings
-const regionDiagnosticCheckbox = document.getElementById('region-diagnostic-checkbox') as HTMLInputElement;
 let showRegionDiagnostic = false;
-regionDiagnosticCheckbox.addEventListener('change', () => {
-  showRegionDiagnostic = regionDiagnosticCheckbox.checked;
-  wake();
-});
+bindToggle('region-diagnostic-checkbox', on => { showRegionDiagnostic = on; });
 
 // Invisible (pseudo/Dead) vertices shown as lowercase letters in the Position Browser's boundary listing
 const invisibleLettersCheckbox = document.getElementById('invisible-letters-checkbox') as HTMLInputElement;
@@ -1910,60 +1887,35 @@ invisibleLettersCheckbox.addEventListener('change', () => {
 const ENCLOSURE_COVERAGE_SAMPLE: SpherePoint[] = fibonacciSphere(900);
 
 // Boundary arrows
-const arrowCheckbox    = document.getElementById('arrow-checkbox') as HTMLInputElement;
 let showBoundaryArrows = false;
-arrowCheckbox.addEventListener('change', () => { showBoundaryArrows = arrowCheckbox.checked; wake(); });
+const arrowCheckbox = bindToggle('arrow-checkbox', on => { showBoundaryArrows = on; });
 
 // Region adjacency (dual) graph
-const netCheckbox     = document.getElementById('net-checkbox') as HTMLInputElement;
 let showRegionNetwork = false;
-netCheckbox.addEventListener('change', () => { showRegionNetwork = netCheckbox.checked; wake(); });
+bindToggle('net-checkbox', on => { showRegionNetwork = on; });
+
+// Recreate / Position Browser debug switches
+bindToggle('pause-recreate-checkbox', on => { pauseRecreations = on; });
+bindToggle('show-broken-checkbox', on => { showBroken = on; });
+bindToggle('instant-draw-checkbox', on => { instantDraw = on; });
+bindToggle('raw-move-plan-checkbox', on => { showRawMovePlan = on; });
 
 // Boundary listing
-const pauseRecreateCheckbox = document.getElementById('pause-recreate-checkbox') as HTMLInputElement;
-pauseRecreations = pauseRecreateCheckbox.checked; // sync on (re)load — survives HMR
-pauseRecreateCheckbox.addEventListener('change', () => { pauseRecreations = pauseRecreateCheckbox.checked; });
-
-const showBrokenCheckbox = document.getElementById('show-broken-checkbox') as HTMLInputElement;
-showBroken = showBrokenCheckbox.checked; // sync on (re)load — survives HMR
-showBrokenCheckbox.addEventListener('change', () => { showBroken = showBrokenCheckbox.checked; wake(); });
-
-const instantDrawCheckbox = document.getElementById('instant-draw-checkbox') as HTMLInputElement;
-instantDraw = instantDrawCheckbox.checked; // sync on (re)load — survives HMR
-instantDrawCheckbox.addEventListener('change', () => { instantDraw = instantDrawCheckbox.checked; });
-
-const rawMovePlanCheckbox = document.getElementById('raw-move-plan-checkbox') as HTMLInputElement;
-showRawMovePlan = rawMovePlanCheckbox.checked; // sync on (re)load — survives HMR
-rawMovePlanCheckbox.addEventListener('change', () => { showRawMovePlan = rawMovePlanCheckbox.checked; wake(); });
-
-const encCheckbox = document.getElementById('enc-checkbox') as HTMLInputElement;
-const encPanel    = document.getElementById('encoding-panel') as HTMLDivElement;
-let showEncoding  = false;
-encCheckbox.addEventListener('change', () => {
-  showEncoding = encCheckbox.checked;
-  if (!showEncoding) { encPanel.classList.remove('visible'); encPanel.textContent = ''; }
-  wake();
+const encPanel = document.getElementById('encoding-panel') as HTMLDivElement;
+let showEncoding = false;
+bindToggle('enc-checkbox', on => {
+  showEncoding = on;
+  if (!on) { encPanel.classList.remove('visible'); encPanel.textContent = ''; }
 });
 
 // Move sequence display mode: labels (default) vs raw vertex IDs — a pure
 // display swap over the already-recorded moveSeqLog entries.
-const rawIdCheckbox = document.getElementById('raw-id-checkbox') as HTMLInputElement;
-rawIdCheckbox.addEventListener('change', () => {
-  useRawVertexIds = rawIdCheckbox.checked;
-  updateMoveSeq();
-  wake();
-});
+bindToggle('raw-id-checkbox', on => { useRawVertexIds = on; updateMoveSeq(); });
 
 // Move Check ("Sequence verifier"): every move's {encoding}-tagged token is always recorded
 // in the background (see afterMoveCommitted / moveSeqLog's moveSeqTagged field); this toggle only controls
-// which variant updateMoveSeq() displays. Checked by default, so sync the mode on (re)load too.
-const moveCheckCheckbox = document.getElementById('move-check-checkbox') as HTMLInputElement;
-moveCheckMode = moveCheckCheckbox.checked;
-moveCheckCheckbox.addEventListener('change', () => {
-  moveCheckMode = moveCheckCheckbox.checked;
-  updateMoveSeq();
-  wake();
-});
+// which variant updateMoveSeq() displays. Checked by default.
+bindToggle('move-check-checkbox', on => { moveCheckMode = on; updateMoveSeq(); });
 
 // Tracked Encoding (M2–M4 shadow path): apply each move through the engine and face-check the
 // child against geometry. Re-seeds from the current fresh position when switched on.
@@ -1975,30 +1927,20 @@ trackedCheckCheckbox.addEventListener('change', () => {
 });
 
 // On-canvas spot-label overlay (parallel to the raw vertex-ID overlay above).
-const spotLabelCheckbox = document.getElementById('spot-label-checkbox') as HTMLInputElement;
-spotLabelCheckbox.addEventListener('change', () => {
-  showSpotLabels = spotLabelCheckbox.checked;
-  wake();
-});
+bindToggle('spot-label-checkbox', on => { showSpotLabels = on; });
 
 // Position encoding (bottom bar)
-const posCheckbox = document.getElementById('pos-checkbox') as HTMLInputElement;
-posCheckbox.addEventListener('change', () => {
-  showPosition = posCheckbox.checked;
-  if (!showPosition) { bottomBar.classList.remove('visible'); bottomBarText.textContent = ''; lastCharInfo = []; hoverCharInfo = null; }
+bindToggle('pos-checkbox', on => {
+  showPosition = on;
+  if (!on) { bottomBar.classList.remove('visible'); bottomBarText.textContent = ''; lastCharInfo = []; hoverCharInfo = null; }
   fitCanvas();
   renderer.resize();
-  wake();
 });
 
 // On-canvas per-point encoding characters — decoupled from the boundary/position encoding
 // bar so it can be toggled independently (off by default).
-const pointEncCheckbox = document.getElementById('point-enc-checkbox') as HTMLInputElement;
 let showPointEncodings = false;
-pointEncCheckbox.addEventListener('change', () => {
-  showPointEncodings = pointEncCheckbox.checked;
-  wake();
-});
+const pointEncCheckbox = bindToggle('point-enc-checkbox', on => { showPointEncodings = on; });
 
 // ---------------------------------------------------------------------------
 // Wide-window layout: Position Browser side panel
@@ -2130,10 +2072,6 @@ function updateTrackedPanel(
   }
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>]/g, c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
-}
-
 function syncLayoutMode(): void {
   const wide = window.innerWidth >= WIDE_BREAKPOINT;
   if (wide !== isWide) {
@@ -2221,7 +2159,7 @@ function resetGame(spots: number): void {
   history.length = 0;
   moveSeqLog.length = 0;
   moveLog.length = 0; // the debug region-trace log (src/debug/moveLog.ts) starts over with the game
-  liveUnlockTokens.length = 0;
+  unlockProgress = 0;
   redoStack.length = 0;
   pendingCollapse = null;
   generalCollapseFocus = null;
@@ -2237,24 +2175,10 @@ function resetGame(spots: number): void {
   updateMoveSeq();
   renderer.resetRegionColors();
   camera = identityRotation();
-  recenterAxis = null;
   recenterAngleLeft = 0;
   input.pointerCancel();
 
-  // Re-sync all toggle-driven state from checkbox positions
-  renderer.projection  = projCheckbox.checked ? 'rect' : 'lambert';
-  showRegions          = rgnCheckbox.checked;
-  showMidpoints        = midCheckbox.checked;
-  showVertexIds        = labelCheckbox.checked;
-  showBoundaryArrows   = arrowCheckbox.checked;
-  showRegionNetwork    = netCheckbox.checked;
-  showEncoding         = encCheckbox.checked;
-  showPosition         = posCheckbox.checked;
-  useRawVertexIds      = rawIdCheckbox.checked;
-  showSpotLabels       = spotLabelCheckbox.checked;
-  showPointEncodings   = pointEncCheckbox.checked;
-  if (!showEncoding) { encPanel.classList.remove('visible'); encPanel.textContent = ''; }
-  if (!showPosition && !isWide) { bottomBar.classList.remove('visible'); bottomBarText.textContent = ''; lastCharInfo = []; hoverCharInfo = null; }
+  hoverCharInfo = null; // may name a vertex of the old game
   fitCanvas();
   renderer.resize();
 
@@ -2723,9 +2647,9 @@ function wrapCanonDisplay(text: string, charInfo: EncodingResult['charInfo']): {
  * raw (non-canonical, but always-available) encodePosition() text when the module isn't loaded
  * yet (see canonSync's "load timing isn't guaranteed" note) or canonicalization fails entirely.
  */
-function computeLiveEncodingDisplay(state: GameState, enc: EncodingResult): { text: string; charInfo: EncodingResult['charInfo'] } {
+function computeLiveEncodingDisplay(state: GameState, enc: EncodingResult, dec: EncodingResult): { text: string; charInfo: EncodingResult['charInfo'] } {
   // The engine's decompressed canonical spelling, every character traced to its live vertex.
-  const layout = trackedLayout(state);
+  const layout = trackedLayout(state, dec);
   const decompLiveText = layout ? layout.enc : enc.text;
   const decompLiveCharInfo: EncodingResult['charInfo'] = layout ? layout.charInfo : enc.charInfo;
   const compact = canonSync(enc.text);
@@ -2742,6 +2666,23 @@ function computeLiveEncodingDisplay(state: GameState, enc: EncodingResult): { te
     return { text: enc.text, charInfo: enc.charInfo };
   }
   return wrapCanonDisplay(decompLiveText, decompLiveCharInfo);
+}
+
+/**
+ * computeLiveEncodingDisplay, remembered between frames. The frame loop asks for it on every rendered
+ * frame, but it only changes when the position does, and it costs two WASM canonicalizations. The
+ * key is everything the computation reads: both encodings' text and per-character provenance, and
+ * whether the engine has loaded yet.
+ */
+let liveDisplayMemo: { key: string; display: { text: string; charInfo: EncodingResult['charInfo'] } } | null = null;
+function liveEncodingDisplay(state: GameState, enc: EncodingResult, dec: EncodingResult): { text: string; charInfo: EncodingResult['charInfo'] } {
+  const sig = (r: EncodingResult): string => `${r.text}
+${r.charInfo.map(c => `${c.vertexIds.join('.')}:${c.edgeId ?? ''}`).join(',')}`;
+  const key = `${canonReady() ? 1 : 0}
+${sig(enc)}
+${sig(dec)}`;
+  if (liveDisplayMemo?.key !== key) liveDisplayMemo = { key, display: computeLiveEncodingDisplay(state, enc, dec) };
+  return liveDisplayMemo.display;
 }
 
 function boundaryListing(state: { regions: Map<number, { id: number; isDead: boolean; isOuter: boolean; boundaries: { entries: { vertexId: number; side: string }[] }[] }> }): string {
@@ -2914,26 +2855,15 @@ function frameBody(now: number): void {
 
   let needsRender = false;
 
-  if (recenterAxis && recenterAngleLeft > 0) {
-    let maxZ = -Infinity;
-    let worstCamPos: SpherePoint | null = null;
-    for (const v of state.vertices.values()) {
-      if (v.isPseudo || v.degree >= 3) continue;
-      const cp = rotateSpherePoint(v.pos, camera);
-      if (cp.z > maxZ) { maxZ = cp.z; worstCamPos = cp; }
-    }
-    if (worstCamPos && maxZ > BOUNDARY_Z_THRESHOLD) {
-      const xyLen = Math.sqrt(worstCamPos.x ** 2 + worstCamPos.y ** 2);
-      if (xyLen > 1e-9) {
-        const axis: SpherePoint = { x: -worstCamPos.y / xyLen, y: worstCamPos.x / xyLen, z: 0 };
-        const step = Math.min(recenterAngleLeft, RECENTER_SPEED * dt / 1000);
-        camera = composeRotations(axisAngleRotation(axis, step), camera);
-        recenterAngleLeft -= step;
-      }
+  if (recenterAngleLeft > 0) {
+    const tilt = worstVertexTilt(); // re-read each frame: the vertices keep moving
+    if (tilt) {
+      const step = Math.min(recenterAngleLeft, RECENTER_SPEED * dt / 1000);
+      camera = composeRotations(axisAngleRotation(tilt.axis, step), camera);
+      recenterAngleLeft -= step;
     } else {
       recenterAngleLeft = 0;
     }
-    if (recenterAngleLeft <= 0) recenterAxis = null;
     needsRender = true;
   }
 
@@ -3141,8 +3071,10 @@ function frameBody(now: number): void {
         // browsed position is a bare encoding string with no backing GameState, so there's no
         // geometry to hover-highlight against; it renders as plain (unhoverable) text instead.
         const browsedCanon = isShowingLive() ? null : currentBrowsedCanon();
+        // Both encodings are cheap; what they feed (WASM canonicalization, the DOM) is memoized.
+        const dec = encodePositionDecompressed(state);
         const { text: liveText, charInfo: liveCharInfo } = browsedCanon === null
-          ? computeLiveEncodingDisplay(state, enc)
+          ? liveEncodingDisplay(state, enc, dec)
           : browsedCanon
             ? wrapCanonDisplay(browsedCanon, browsedCanon.split('').map(() => ({ vertexIds: [] })))
             : { text: '(none)', charInfo: [] };
@@ -3151,7 +3083,7 @@ function frameBody(now: number): void {
         // Auto-follow the live game only in Sync mode; free-browse leaves the panel where the user
         // navigated. Only re-navigate when the live position actually changed (not every frame).
         if (isSyncMode()) {
-          const analysisText = liveAnalysisText(state);
+          const analysisText = dec.text || 'N'; // liveAnalysisText(state)
           if (analysisText !== lastNotifiedLiveEnc) {
             lastNotifiedLiveEnc = analysisText;
             void notifyLivePosition(analysisText);
@@ -3160,7 +3092,7 @@ function frameBody(now: number): void {
         // Keep the back/forward arrows' enabled state in step with the game's undo/redo stacks.
         updateNavButtons();
       } else if (showPosition) {
-        const { text: liveText, charInfo: liveCharInfo } = computeLiveEncodingDisplay(state, enc);
+        const { text: liveText, charInfo: liveCharInfo } = liveEncodingDisplay(state, enc, encodePositionDecompressed(state));
         lastCharInfo = liveCharInfo;
         renderCharSpans(bottomBarText, liveText);
         bottomBar.classList.add('visible');

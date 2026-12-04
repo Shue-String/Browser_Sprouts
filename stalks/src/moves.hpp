@@ -3,6 +3,7 @@
 #include "position.hpp"
 
 #include <cstddef>
+#include <functional>
 #include <vector>
 
 namespace stalks {
@@ -146,6 +147,19 @@ struct MoveTag {
     External external;           // External only; unused (default-constructed) otherwise
 };
 
+// The MoveTag naming move `m` on component `component`.
+MoveTag moveTag(std::size_t component, const Enclosure& m);
+MoveTag moveTag(std::size_t component, const Join& m);
+MoveTag moveTag(std::size_t component, const External& m);
+
+// The one move loop: every enclosure, join and (unless `externals` is false) External move of
+// every live component of `d`, in that order per component, each applied and handed to `fn` as
+// (raw child, tag). `d` must be decompressed. The raw child is cleaned up and slack-normalized
+// but NOT canonicalized, and nothing is deduped -- callers do both as they need (GameGraph::build,
+// WinSolver::expand, childrenAllWithMoveTag, the analysis JSON).
+void forEachMove(const Position& d, const std::function<void(Position&& raw, const MoveTag& tag)>& fn,
+                 bool externals = true);
+
 // All children reachable by an interior move on a compressed pseudo-point (paper
 // rewrites: (3q*)=(q*), (4q*)=(q*), (5q*)=(2q*), (6q*)=(3q*)). Operates on the
 // compressed form directly; no decompression. Deduped and validated.
@@ -168,8 +182,9 @@ struct EdgeTag {
     int externalOutcome2 = 0;
 };
 
-// Every distinct child of `p` by any move class (interior pseudo on the compressed form,
-// then enclosure and join on the decompressed form), deduped by serialization.
+// Every distinct child of `p` by any move class (interior pseudo on the compressed form, then
+// enclosure, join and External on the decompressed form), deduped by serialization (and, where
+// `p` holds a special point, by packed movetype).
 std::vector<Position> childrenAll(const Position& p);
 
 // Derive an EdgeTag from a MoveTag: reads back the literal endpoint/target token(s) the move
@@ -179,7 +194,7 @@ std::vector<Position> childrenAll(const Position& p);
 EdgeTag edgeTagFromMoveTag(const Position& decompressed, const MoveTag& mt);
 
 // As childrenAll, but each child is paired with the tag of the first move that reached
-// it (dedup keeps the first occurrence, move-class order: interior, enclosure, join).
+// it (dedup keeps the first occurrence, move-class order: interior, enclosure, join, External).
 std::vector<std::pair<Position, EdgeTag>> childrenAllTagged(const Position& p);
 
 // True if any special-point token (ALPHA, ...; see tokens.hpp::isSpecialPoint) appears anywhere

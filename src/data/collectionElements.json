@@ -5,6 +5,7 @@
     {
       "name": "S_1",
       "rep": "2a",
+      "repMinSpots": 3,
       "genome": {"R":0,"D":1,"L":[0],"Z":[],"T":[]},
       "offsets": [
         {
@@ -748,7 +749,7 @@
               {"encoding":"2a,CD|3,5,CD","minSpots":null},
               {"encoding":"2a,CD|34,CD","minSpots":7},
               {"encoding":"2a,CD|CD,222","minSpots":7},
-              {"encoding":"2a,CD|CD,223","minSpots":null},
+              {"encoding":"2a,CD|CD,223","minSpots":6},
               {"encoding":"2a,CD|CD,2738","minSpots":7},
               {"encoding":"3,11C|C,1a","minSpots":null},
               {"encoding":"3,17C8|0,C,a","minSpots":7},
@@ -1055,7 +1056,7 @@
               {"encoding":"7CD8a|4,3CD","minSpots":7},
               {"encoding":"7CD8a|5,3CD","minSpots":null},
               {"encoding":"7CD8a|CD,222","minSpots":7},
-              {"encoding":"7CD8a|CD,223","minSpots":null},
+              {"encoding":"7CD8a|CD,223","minSpots":6},
               {"encoding":"7CD8a|CD,2738","minSpots":7},
               {"encoding":"7CD8a|CD,EF|2,2,EF","minSpots":7},
               {"encoding":"7CD8a|CDEFG|2,EFG","minSpots":7},
@@ -3272,6 +3273,7 @@
     {
       "name": "S_2",
       "rep": "3a",
+      "repMinSpots": 4,
       "genome": {"R":1,"D":1,"L":[0],"Z":[0],"T":[]},
       "offsets": [
         {
@@ -3285,6 +3287,7 @@
     {
       "name": "S_3",
       "rep": "4a",
+      "repMinSpots": 3,
       "genome": {"R":1,"D":2,"L":[1],"Z":[0],"T":[{"name":"S_1"}]},
       "offsets": [
         {
@@ -3305,6 +3308,7 @@
     {
       "name": "S_4",
       "rep": "4,2a",
+      "repMinSpots": 4,
       "genome": {"R":2,"D":3,"L":[0,2],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3353,6 +3357,7 @@
     {
       "name": "S_5",
       "rep": "34a",
+      "repMinSpots": 4,
       "genome": {"R":0,"D":3,"L":[0,2],"Z":[],"T":[{"name":"S_2"},{"name":"S_3"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3388,6 +3393,7 @@
     {
       "name": "S_6",
       "rep": "4C|Ca",
+      "repMinSpots": 4,
       "genome": {"R":2,"D":0,"L":[1],"Z":[1],"T":[{"name":"S_2"},{"name":"S_1"}]},
       "offsets": [
         {
@@ -3422,6 +3428,7 @@
     {
       "name": "S_7",
       "rep": "12a",
+      "repMinSpots": 4,
       "genome": {"R":0,"D":1,"L":[0,2],"Z":[],"T":[{"name":"S_3"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3460,6 +3467,7 @@
     {
       "name": "S_8",
       "rep": "1,2,a",
+      "repMinSpots": 5,
       "genome": {"R":0,"D":2,"L":[0],"Z":[],"T":[{"name":"S_2"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3515,6 +3523,7 @@
     {
       "name": "S_9",
       "rep": "2,1a",
+      "repMinSpots": 4,
       "genome": {"R":0,"D":3,"L":[0,2],"Z":[],"T":[{"name":"S_2"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3562,6 +3571,7 @@
     {
       "name": "S_10",
       "rep": "3CD|CDa",
+      "repMinSpots": 5,
       "genome": {"R":0,"D":3,"L":[2],"Z":[1],"T":[{"name":"S_2"},{"name":"S_3"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3577,6 +3587,7 @@
     {
       "name": "S_11",
       "rep": "33a",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"name":"S_2"},{"name":"S_1"}]},
       "offsets": [
         {
@@ -3603,13 +3614,14 @@
     {
       "name": "S_12",
       "rep": "12,a",
+      "repMinSpots": 4,
       "genome": {"R":0,"D":3,"L":[0],"Z":[],"T":[{"name":"S_2"},{"name":"S_3"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
           "offset": 0,
           "single": {
             "elements": [
-              {"encoding":"a,223","minSpots":6},
+              {"encoding":"a,223","minSpots":4},
               {"encoding":"a,233","minSpots":5},
               {"encoding":"a,25","minSpots":5},
               {"encoding":"a,2728","minSpots":4},
@@ -3639,6 +3651,7 @@
     {
       "name": "S_13",
       "rep": "CDa|22CD",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[0],"Z":[0],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_3"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -3655,6 +3668,7 @@
     {
       "name": "S_14",
       "rep": "2CDE|CDEa",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[0],"Z":[],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_3"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -3673,6 +3687,7 @@
     {
       "name": "S_15",
       "rep": "4CD|CDa",
+      "repMinSpots": 4,
       "genome": {"R":3,"D":1,"L":[0],"Z":[2],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_3"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -3690,6 +3705,7 @@
     {
       "name": "S_16",
       "rep": "Ca|33C",
+      "repMinSpots": null,
       "genome": {"R":0,"D":0,"L":[2],"Z":[1],"T":[{"name":"S_2"},{"name":"S_3"}]},
       "offsets": [
         {
@@ -3703,6 +3719,7 @@
     {
       "name": "S_17",
       "rep": "2,23a",
+      "repMinSpots": 4,
       "genome": {"R":0,"D":3,"L":[0,1,2],"Z":[],"T":[{"name":"S_2"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3718,6 +3735,7 @@
     {
       "name": "S_18",
       "rep": "4C|3Ca",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":1,"L":[0],"Z":[],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -3746,6 +3764,7 @@
     {
       "name": "S_19",
       "rep": "222a",
+      "repMinSpots": 5,
       "genome": {"R":0,"D":2,"L":[0,1],"Z":[],"T":[{"name":"S_2"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3761,6 +3780,7 @@
     {
       "name": "S_20",
       "rep": "12C|Ca",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":1,"L":[0],"Z":[0,2],"T":[{"name":"S_2","shift":1},{"name":"S_6"}]},
       "offsets": [
         {
@@ -3774,6 +3794,7 @@
     {
       "name": "S_21",
       "rep": "4,2C|Ca",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":3,"L":[2],"Z":[0,2],"T":[{"name":"S_2"},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -3787,6 +3808,7 @@
     {
       "name": "S_22",
       "rep": "34C|Ca",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[0],"Z":[0,2],"T":[{"name":"S_2","shift":1},{"name":"S_3"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -3800,6 +3822,7 @@
     {
       "name": "S_23",
       "rep": "3C|22Ca",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":4,"L":[0,1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_4"}]},
       "offsets": [
         {
@@ -3815,6 +3838,7 @@
     {
       "name": "S_24",
       "rep": "24,a",
+      "repMinSpots": 4,
       "genome": {"R":2,"D":3,"L":[0,2],"Z":[],"T":[{"name":"S_2"},{"name":"S_1"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3830,6 +3854,7 @@
     {
       "name": "S_25",
       "rep": "2222a",
+      "repMinSpots": 5,
       "genome": {"R":2,"D":1,"L":[0,2],"Z":[],"T":[{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -3850,6 +3875,7 @@
     {
       "name": "S_26",
       "rep": "2C2D|CDa",
+      "repMinSpots": 5,
       "genome": {"R":2,"D":2,"L":[0],"Z":[1],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -3863,6 +3889,7 @@
     {
       "name": "S_27",
       "rep": "24a",
+      "repMinSpots": 4,
       "genome": {"R":2,"D":3,"L":[0,1,2],"Z":[],"T":[{"name":"S_2"},{"name":"S_1"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3878,6 +3905,7 @@
     {
       "name": "S_28",
       "rep": "3CD|2CDa",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":2,"L":[0,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_27"},{"name":"S_1","shift":1},{"name":"S_4"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -3891,6 +3919,7 @@
     {
       "name": "S_29",
       "rep": "232a",
+      "repMinSpots": 6,
       "genome": {"R":0,"D":3,"L":[0,1],"Z":[],"T":[{"name":"S_3"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3904,6 +3933,7 @@
     {
       "name": "S_30",
       "rep": "222C|Ca",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":3,"L":[0],"Z":[0,1],"T":[{"name":"S_2","shift":1},{"name":"S_3"}]},
       "offsets": [
         {
@@ -3917,6 +3947,7 @@
     {
       "name": "S_31",
       "rep": "2,1C|Ca",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[0],"Z":[0,2],"T":[{"name":"S_2","shift":1},{"name":"S_3"}]},
       "offsets": [
         {
@@ -3930,6 +3961,7 @@
     {
       "name": "S_32",
       "rep": "2,2CD|CDa",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":3,"L":[0],"Z":[0,1],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_3"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -3943,6 +3975,7 @@
     {
       "name": "S_33",
       "rep": "6a",
+      "repMinSpots": 4,
       "genome": {"R":0,"D":3,"L":[1,2],"Z":[],"T":[{"name":"S_2"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3956,6 +3989,7 @@
     {
       "name": "S_34",
       "rep": "CD|2CaD",
+      "repMinSpots": 4,
       "genome": {"R":2,"D":2,"L":[0,1],"Z":[],"T":[{"name":"S_1"},{"name":"S_2"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -3969,6 +4003,7 @@
     {
       "name": "S_35",
       "rep": "3CDE|CDEa",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_1","shift":1},{"name":"S_33"},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -3984,6 +4019,7 @@
     {
       "name": "S_36",
       "rep": "2C3D|CDa",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":1,"L":[0],"Z":[2],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_6"}]},
       "offsets": [
         {
@@ -3997,6 +4033,7 @@
     {
       "name": "S_37",
       "rep": "3C|2C2a",
+      "repMinSpots": null,
       "genome": {"R":3,"D":4,"L":[0,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_6"}]},
       "offsets": [
         {
@@ -4010,6 +4047,7 @@
     {
       "name": "S_38",
       "rep": "3CD|2CaD",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_1","shift":1},{"name":"S_34"},{"name":"S_2","shift":1},{"name":"S_4"}]},
       "offsets": [
         {
@@ -4023,6 +4061,7 @@
     {
       "name": "S_39",
       "rep": "2728a",
+      "repMinSpots": 4,
       "genome": {"R":0,"D":3,"L":[0,1,2],"Z":[],"T":[{"name":"S_2"},{"name":"S_3"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -4036,6 +4075,7 @@
     {
       "name": "S_40",
       "rep": "3C|4,Ca",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":0,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_3"},{"name":"S_4"}]},
       "offsets": [
         {
@@ -4052,6 +4092,7 @@
     {
       "name": "S_41",
       "rep": "CDa|3,2CD",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":1,"L":[0],"Z":[0,2],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_6"}]},
       "offsets": [
         {
@@ -4067,6 +4108,7 @@
     {
       "name": "S_42",
       "rep": "2,3,2a",
+      "repMinSpots": null,
       "genome": {"R":0,"D":1,"L":[0,2],"Z":[],"T":[{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -4090,6 +4132,7 @@
     {
       "name": "S_43",
       "rep": "2,2,2a",
+      "repMinSpots": 5,
       "genome": {"R":0,"D":2,"L":[0,1],"Z":[],"T":[{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -4113,6 +4156,7 @@
     {
       "name": "S_44",
       "rep": "CD|33D|Ca",
+      "repMinSpots": null,
       "genome": {"R":0,"D":1,"L":[0],"Z":[2],"T":[{"name":"S_1","shift":1},{"name":"S_3"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -4126,6 +4170,7 @@
     {
       "name": "S_45",
       "rep": "224a",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[0,2,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_27"},{"name":"S_1","shift":1},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -4141,6 +4186,7 @@
     {
       "name": "S_46",
       "rep": "6,a",
+      "repMinSpots": 4,
       "genome": {"R":0,"D":3,"L":[2],"Z":[],"T":[{"name":"S_2"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -4156,6 +4202,7 @@
     {
       "name": "S_47",
       "rep": "a,26",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[2,3],"Z":[],"T":[{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_6"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4171,6 +4218,7 @@
     {
       "name": "S_48",
       "rep": "2227a8",
+      "repMinSpots": 5,
       "genome": {"R":2,"D":1,"L":[0,2,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4189,6 +4237,7 @@
     {
       "name": "S_49",
       "rep": "a,2222",
+      "repMinSpots": 5,
       "genome": {"R":2,"D":1,"L":[2],"Z":[],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4209,6 +4258,7 @@
     {
       "name": "S_50",
       "rep": "3C|37a8C",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_1","shift":1},{"name":"S_3","shift":1},{"name":"S_4"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -4226,6 +4276,7 @@
     {
       "name": "S_51",
       "rep": "12,2a",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_5"},{"name":"S_4"}]},
       "offsets": [
         {
@@ -4248,6 +4299,7 @@
     {
       "name": "S_52",
       "rep": "2232a",
+      "repMinSpots": null,
       "genome": {"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_29"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_4"}]},
       "offsets": [
         {
@@ -4263,6 +4315,7 @@
     {
       "name": "S_53",
       "rep": "4,23a",
+      "repMinSpots": 4,
       "genome": {"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_5"},{"name":"S_17"},{"name":"S_1","shift":1},{"name":"S_39"},{"name":"S_4"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -4278,6 +4331,7 @@
     {
       "name": "S_54",
       "rep": "2223a",
+      "repMinSpots": null,
       "genome": {"R":3,"D":1,"L":[0,2,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4291,6 +4345,7 @@
     {
       "name": "S_55",
       "rep": "1,2,2,a",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":3,"L":[2],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4312,6 +4367,7 @@
     {
       "name": "S_56",
       "rep": "2,2CD|2,CDa",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4328,6 +4384,7 @@
     {
       "name": "S_57",
       "rep": "CD|2CE|2DEa",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_4"},{"name":"S_6"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4345,6 +4402,7 @@
     {
       "name": "S_58",
       "rep": "2,6a",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_27"},{"name":"S_1","shift":1},{"name":"S_34"},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -4363,6 +4421,7 @@
     {
       "name": "S_59",
       "rep": "4,1a",
+      "repMinSpots": 4,
       "genome": {"R":3,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_5"},{"name":"S_1","shift":1},{"name":"S_4"},{"name":"S_6"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4379,6 +4438,7 @@
     {
       "name": "S_60",
       "rep": "1,2,3,a",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1,2],"Z":[],"T":[{"name":"S_1"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4400,6 +4460,7 @@
     {
       "name": "S_61",
       "rep": "3C|5Ca",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_3","shift":1},{"name":"S_4"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -4418,6 +4479,7 @@
     {
       "name": "S_62",
       "rep": "275a8",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_5"},{"name":"S_10"},{"name":"S_39"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4434,6 +4496,7 @@
     {
       "name": "S_63",
       "rep": "225a",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[0,1,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4449,6 +4512,7 @@
     {
       "name": "S_64",
       "rep": "2,25a",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":4,"L":[0,1,3],"Z":[],"T":[{"name":"S_17"},{"name":"S_19"},{"name":"S_29"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4464,6 +4528,7 @@
     {
       "name": "S_65",
       "rep": "3,a,24",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4479,6 +4544,7 @@
     {
       "name": "S_66",
       "rep": "2CaD|2,2CD",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4496,6 +4562,7 @@
     {
       "name": "S_67",
       "rep": "222,3a",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1,2],"Z":[],"T":[{"name":"S_1"},{"name":"S_11"},{"name":"S_8"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4509,6 +4576,7 @@
     {
       "name": "S_68",
       "rep": "2CD|3CDa",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":1,"L":[0],"Z":[],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_3"},{"name":"S_11"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -4527,6 +4595,7 @@
     {
       "name": "S_69",
       "rep": "47a8",
+      "repMinSpots": 4,
       "genome": {"R":2,"D":3,"L":[2],"Z":[],"T":[{"name":"S_1"},{"name":"S_2"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -4540,6 +4609,7 @@
     {
       "name": "S_70",
       "rep": "1,1a",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_9"},{"name":"S_5"},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -4567,6 +4637,7 @@
     {
       "name": "S_71",
       "rep": "CDa|33CD",
+      "repMinSpots": null,
       "genome": {"R":1,"D":1,"L":[0],"Z":[0],"T":[{"name":"S_1","shift":2},{"name":"S_10"},{"name":"S_2","shift":1},{"name":"S_6"}]},
       "offsets": [
         {
@@ -4584,6 +4655,7 @@
     {
       "name": "S_72",
       "rep": "133a",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -4604,6 +4676,7 @@
     {
       "name": "S_73",
       "rep": "1,3,2a",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_42"},{"name":"S_4"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -4619,6 +4692,7 @@
     {
       "name": "S_74",
       "rep": "23,23a",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_17"},{"name":"S_39"},{"name":"S_2","shift":1},{"name":"S_7"}]},
       "offsets": [
         {
@@ -4634,6 +4708,7 @@
     {
       "name": "S_75",
       "rep": "5,23a",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_17"},{"name":"S_2","shift":1},{"name":"S_7"}]},
       "offsets": [
         {
@@ -4649,6 +4724,7 @@
     {
       "name": "S_76",
       "rep": "1,23a",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_17"},{"name":"S_39"},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -4664,6 +4740,7 @@
     {
       "name": "S_77",
       "rep": "33,4a",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_27"},{"name":"S_16"},{"name":"S_11"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -4679,6 +4756,7 @@
     {
       "name": "S_78",
       "rep": "2,3,5a",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_17"},{"name":"S_42"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4694,6 +4772,7 @@
     {
       "name": "S_79",
       "rep": "334a",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_5"},{"name":"S_27"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4709,6 +4788,7 @@
     {
       "name": "S_80",
       "rep": "235a",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_5"},{"name":"S_16"},{"name":"S_29"},{"name":"S_4"},{"name":"S_7"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4724,6 +4804,7 @@
     {
       "name": "S_81",
       "rep": "12,3a",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_12"},{"name":"S_11"}]},
       "offsets": [
         {
@@ -4745,6 +4826,7 @@
     {
       "name": "S_82",
       "rep": "2337a8",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_5"},{"name":"S_16"},{"name":"S_29"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4760,6 +4842,7 @@
     {
       "name": "S_83",
       "rep": "3CD|3,CDa",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_2","shift":1},{"name":"S_3","shift":1},{"name":"S_11"},{"name":"S_4"}]},
       "offsets": [
         {
@@ -4775,6 +4858,7 @@
     {
       "name": "S_84",
       "rep": "2,3,23a",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[0,1,3],"Z":[],"T":[{"name":"S_17"},{"name":"S_19"},{"name":"S_42"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -4790,6 +4874,7 @@
     {
       "name": "S_85",
       "rep": "2,a,13",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_12"},{"name":"S_24"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_6"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4806,6 +4891,7 @@
     {
       "name": "S_86",
       "rep": "a,225",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_12"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4821,6 +4907,7 @@
     {
       "name": "S_87",
       "rep": "1,1,a",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[1],"Z":[],"T":[{"name":"S_12"},{"name":"S_2","shift":1},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4837,6 +4924,7 @@
     {
       "name": "S_88",
       "rep": "2,2,23a",
+      "repMinSpots": 5,
       "genome": {"R":2,"D":1,"L":[0,2,3],"Z":[],"T":[{"name":"S_17"},{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_43"},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -4852,6 +4940,7 @@
     {
       "name": "S_89",
       "rep": "2,2,5a",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":1,"L":[0,2,3],"Z":[],"T":[{"name":"S_17"},{"name":"S_1","shift":1},{"name":"S_43"},{"name":"S_2","shift":1},{"name":"S_9"}]},
       "offsets": [
         {
@@ -4868,6 +4957,7 @@
     {
       "name": "S_90",
       "rep": "22728a",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[0,2,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_27"},{"name":"S_1","shift":1},{"name":"S_39"},{"name":"S_2","shift":1},{"name":"S_6"}]},
       "offsets": [
         {
@@ -4883,6 +4973,7 @@
     {
       "name": "S_91",
       "rep": "CD|22CaD",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[0,2],"Z":[],"T":[{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_34"},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -4898,6 +4989,7 @@
     {
       "name": "S_92",
       "rep": "234a",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_27"},{"name":"S_29"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_4"}]},
       "offsets": [
         {
@@ -4916,6 +5008,7 @@
     {
       "name": "S_93",
       "rep": "a,22728",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[2,3],"Z":[],"T":[{"name":"S_12"},{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_6"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4931,6 +5024,7 @@
     {
       "name": "S_94",
       "rep": "a,2223",
+      "repMinSpots": null,
       "genome": {"R":3,"D":1,"L":[2,3],"Z":[],"T":[{"name":"S_12"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4946,6 +5040,7 @@
     {
       "name": "S_95",
       "rep": "a,234",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":1,"L":[3],"Z":[],"T":[{"name":"S_12"},{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_6"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4961,6 +5056,7 @@
     {
       "name": "S_96",
       "rep": "2,a,12",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":1,"L":[3],"Z":[],"T":[{"name":"S_12"},{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_6"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -4976,6 +5072,7 @@
     {
       "name": "S_97",
       "rep": "3C|C,23a",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_17"},{"name":"S_1","shift":1},{"name":"S_4"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -4991,6 +5088,7 @@
     {
       "name": "S_98",
       "rep": "3C|C,1a",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_4"},{"name":"S_6"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5006,6 +5104,7 @@
     {
       "name": "S_99",
       "rep": "3C|2,3,Ca",
+      "repMinSpots": null,
       "genome": {"R":3,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_42"},{"name":"S_4"}]},
       "offsets": [
         {
@@ -5021,6 +5120,7 @@
     {
       "name": "S_100",
       "rep": "a,45",
+      "repMinSpots": 6,
       "genome": {"R":3,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_12"},{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -5036,6 +5136,7 @@
     {
       "name": "S_101",
       "rep": "2a,223",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_1","shift":1},{"name":"S_4"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5051,6 +5152,7 @@
     {
       "name": "S_102",
       "rep": "3C|2,2,Ca",
+      "repMinSpots": null,
       "genome": {"R":3,"D":4,"L":[0,1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_43"},{"name":"S_4"}]},
       "offsets": [
         {
@@ -5066,6 +5168,7 @@
     {
       "name": "S_103",
       "rep": "3C|1,C,a",
+      "repMinSpots": null,
       "genome": {"R":3,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_4"},{"name":"S_6"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5082,6 +5185,7 @@
     {
       "name": "S_104",
       "rep": "1,4,a",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_12"},{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_6"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5098,6 +5202,7 @@
     {
       "name": "S_105",
       "rep": "2C2D|7CD8a",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":4,"L":[1,2],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_3","shift":1}]},
       "offsets": [
         {
@@ -5113,6 +5218,7 @@
     {
       "name": "S_106",
       "rep": "3CDE|2,CDEa",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1,2],"Z":[],"T":[{"name":"S_38"},{"name":"S_28"},{"name":"S_21"},{"name":"S_23"},{"name":"S_1"},{"name":"S_5"},{"name":"S_58"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5129,6 +5235,7 @@
     {
       "name": "S_107",
       "rep": "3C|CDEF|DEFa",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"name":"S_21"},{"name":"S_1"},{"name":"S_10"},{"name":"S_33"},{"name":"S_14"},{"name":"S_6","shift":1}]},
       "offsets": [
         {
@@ -5145,13 +5252,14 @@
     {
       "name": "S_108",
       "rep": "4C|C,22a",
+      "repMinSpots": 4,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_19"},{"name":"S_10"},{"name":"S_7"}]},
       "offsets": [
         {
           "offset": 0,
           "multi": {
             "elements": [
-              {"encoding":"2CD|CD,22a","minSpots":6}
+              {"encoding":"2CD|CD,22a","minSpots":4}
             ]
           }
         }
@@ -5160,6 +5268,7 @@
     {
       "name": "S_109",
       "rep": "2CDE|2CDEa",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_29"},{"name":"S_4"},{"name":"S_7"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5177,6 +5286,7 @@
     {
       "name": "S_110",
       "rep": "4C|C,23a",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_17"},{"name":"S_10"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -5194,6 +5304,7 @@
     {
       "name": "S_111",
       "rep": "2CDa|4,CD",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_10"},{"name":"S_27"},{"name":"S_1","shift":2},{"name":"S_7"}]},
       "offsets": [
         {
@@ -5209,6 +5320,7 @@
     {
       "name": "S_112",
       "rep": "2C3D|2CDa",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":2},{"name":"S_3","shift":1},{"name":"S_7"}]},
       "offsets": [
         {
@@ -5225,6 +5337,7 @@
     {
       "name": "S_113",
       "rep": "22CD|2CDa",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_3","shift":1},{"name":"S_4"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -5242,6 +5355,7 @@
     {
       "name": "S_114",
       "rep": "3CD|EFa|CDEF",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":0,"L":[1],"Z":[3],"T":[{"name":"S_21"},{"name":"S_1"},{"name":"S_10"},{"name":"S_15"},{"name":"S_3","shift":1},{"name":"S_6","shift":1}]},
       "offsets": [
         {
@@ -5257,6 +5371,7 @@
     {
       "name": "S_115",
       "rep": "CDEa|22CDE",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":0,"L":[1],"Z":[],"T":[{"name":"S_30"},{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_14"},{"name":"S_3","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -5273,6 +5388,7 @@
     {
       "name": "S_116",
       "rep": "4CD|3a,CD",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":0,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_2","shift":2},{"name":"S_15"},{"name":"S_11","shift":1},{"name":"S_18"}]},
       "offsets": [
         {
@@ -5290,6 +5406,7 @@
     {
       "name": "S_117",
       "rep": "3C|CDEF|a,DEF",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1],"Z":[],"T":[{"name":"S_21"},{"name":"S_1"},{"name":"S_10"},{"name":"S_46"},{"name":"S_14"},{"name":"S_6","shift":1}]},
       "offsets": [
         {
@@ -5305,6 +5422,7 @@
     {
       "name": "S_118",
       "rep": "4CD|a,3CD",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":0,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_68"},{"name":"S_2","shift":2},{"name":"S_15"},{"name":"S_3","shift":1},{"name":"S_11","shift":1}]},
       "offsets": [
         {
@@ -5320,6 +5438,7 @@
     {
       "name": "S_119",
       "rep": "4CD|3CDa",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":0,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_68"},{"name":"S_2","shift":2},{"name":"S_15"},{"name":"S_11","shift":1}]},
       "offsets": [
         {
@@ -5335,6 +5454,7 @@
     {
       "name": "S_120",
       "rep": "4CD|3,CDa",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":0,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_68"},{"name":"S_2","shift":2},{"name":"S_15"},{"name":"S_3","shift":1},{"name":"S_11","shift":1}]},
       "offsets": [
         {
@@ -5352,6 +5472,7 @@
     {
       "name": "S_121",
       "rep": "4C|CDE|DEa",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":1,"L":[3],"Z":[0],"T":[{"name":"S_10"},{"name":"S_1","shift":2},{"name":"S_2","shift":1},{"name":"S_3","shift":1},{"name":"S_6"}]},
       "offsets": [
         {
@@ -5369,6 +5490,7 @@
     {
       "name": "S_122",
       "rep": "2CD|2C3Da",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_16"},{"name":"S_29"},{"name":"S_4"},{"name":"S_7"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5384,6 +5506,7 @@
     {
       "name": "S_123",
       "rep": "CD|2CEF|DEFa",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_46"},{"name":"S_3","shift":1},{"name":"S_4"},{"name":"S_6"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -5399,6 +5522,7 @@
     {
       "name": "S_124",
       "rep": "4C|2,3Ca",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_17"},{"name":"S_2","shift":1},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5415,6 +5539,7 @@
     {
       "name": "S_125",
       "rep": "2,CDa|4,CD",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_27"},{"name":"S_1","shift":2},{"name":"S_2","shift":1},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5430,6 +5555,7 @@
     {
       "name": "S_126",
       "rep": "2C3D|2,CDa",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":2},{"name":"S_2","shift":1},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5446,6 +5572,7 @@
     {
       "name": "S_127",
       "rep": "22CD|2,CDa",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5462,6 +5589,7 @@
     {
       "name": "S_128",
       "rep": "CD|2CE|3DaE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_3","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -5478,6 +5606,7 @@
     {
       "name": "S_129",
       "rep": "CD|5CE|DEa",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_2","shift":1},{"name":"S_3","shift":1}]},
       "offsets": [
         {
@@ -5493,6 +5622,7 @@
     {
       "name": "S_130",
       "rep": "4C|4,Ca",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_3","shift":1},{"name":"S_4"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -5510,6 +5640,7 @@
     {
       "name": "S_131",
       "rep": "4,CD|a,2CD",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_12"},{"name":"S_10"},{"name":"S_24"},{"name":"S_1","shift":2},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -5525,6 +5656,7 @@
     {
       "name": "S_132",
       "rep": "2CD|3C7a8D",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_16"},{"name":"S_4"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -5540,6 +5672,7 @@
     {
       "name": "S_133",
       "rep": "2CDE|a,3CDE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_12"},{"name":"S_10"},{"name":"S_16"},{"name":"S_68"},{"name":"S_14"},{"name":"S_11","shift":1}]},
       "offsets": [
         {
@@ -5555,6 +5688,7 @@
     {
       "name": "S_134",
       "rep": "a,133",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_12"},{"name":"S_10"},{"name":"S_16"},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -5571,6 +5705,7 @@
     {
       "name": "S_135",
       "rep": "2CDE|3,a,CDE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_12"},{"name":"S_16"},{"name":"S_68"},{"name":"S_14"},{"name":"S_11","shift":1}]},
       "offsets": [
         {
@@ -5586,6 +5721,7 @@
     {
       "name": "S_136",
       "rep": "3CD|CEF|DEFa",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_16"},{"name":"S_3","shift":1}]},
       "offsets": [
         {
@@ -5602,6 +5738,7 @@
     {
       "name": "S_137",
       "rep": "2C3D|a,2CD",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_12"},{"name":"S_1","shift":2},{"name":"S_2","shift":1},{"name":"S_3","shift":1}]},
       "offsets": [
         {
@@ -5618,6 +5755,7 @@
     {
       "name": "S_138",
       "rep": "4C|a,23C",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_12"},{"name":"S_10"},{"name":"S_2","shift":1},{"name":"S_3","shift":1}]},
       "offsets": [
         {
@@ -5634,6 +5772,7 @@
     {
       "name": "S_139",
       "rep": "22CD|a,2CD",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_12"},{"name":"S_2","shift":1},{"name":"S_3","shift":1},{"name":"S_4"}]},
       "offsets": [
         {
@@ -5650,6 +5789,7 @@
     {
       "name": "S_140",
       "rep": "a,1738",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_5"},{"name":"S_12"},{"name":"S_10"},{"name":"S_46"},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -5666,6 +5806,7 @@
     {
       "name": "S_141",
       "rep": "2CD|CEF|DEFa",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_2","shift":1},{"name":"S_3","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_6"}]},
       "offsets": [
         {
@@ -5682,6 +5823,7 @@
     {
       "name": "S_142",
       "rep": "2CD|2,3CaD",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[0,1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_17"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_8"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5697,6 +5839,7 @@
     {
       "name": "S_143",
       "rep": "CD|CEF|2,DEFa",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[0,1,3],"Z":[],"T":[{"name":"S_17"},{"name":"S_27"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5712,6 +5855,7 @@
     {
       "name": "S_144",
       "rep": "CD|CE|1DaE",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":4,"L":[0,1],"Z":[],"T":[{"name":"S_5"},{"name":"S_2","shift":1},{"name":"S_7"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5727,6 +5871,7 @@
     {
       "name": "S_145",
       "rep": "2CDE|2CDaE",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[1,2,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_8"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5744,6 +5889,7 @@
     {
       "name": "S_146",
       "rep": "2CD|23aCD",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1,2,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_7"},{"name":"S_8"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5761,6 +5907,7 @@
     {
       "name": "S_147",
       "rep": "CDEa|2C2DE",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[1,2],"Z":[],"T":[{"name":"S_26"},{"name":"S_30"},{"name":"S_1"},{"name":"S_5"},{"name":"S_2","shift":1},{"name":"S_3","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -5777,6 +5924,7 @@
     {
       "name": "S_148",
       "rep": "2C2D|3CaD",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1,2],"Z":[],"T":[{"name":"S_26"},{"name":"S_1"},{"name":"S_2","shift":1},{"name":"S_3","shift":1},{"name":"S_11","shift":1}]},
       "offsets": [
         {
@@ -5795,6 +5943,7 @@
     {
       "name": "S_149",
       "rep": "2CDE|a,2CDE",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[1,2],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_12"},{"name":"S_10"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"}]},
       "offsets": [
         {
@@ -5811,6 +5960,7 @@
     {
       "name": "S_150",
       "rep": "2CDE|2,CDEa",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_17"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_8"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -5827,6 +5977,7 @@
     {
       "name": "S_151",
       "rep": "2CaD|4,CD",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":2},{"name":"S_34"},{"name":"S_2","shift":1},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5842,6 +5993,7 @@
     {
       "name": "S_152",
       "rep": "2CD|5CDa",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_16"},{"name":"S_7"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5858,6 +6010,7 @@
     {
       "name": "S_153",
       "rep": "2CD|2,a,3CD",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_12"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5874,6 +6027,7 @@
     {
       "name": "S_154",
       "rep": "CDEa|2C3DE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1],"Z":[],"T":[{"name":"S_26"},{"name":"S_31"},{"name":"S_36"},{"name":"S_21"},{"name":"S_1"},{"name":"S_5"},{"name":"S_16"},{"name":"S_14"},{"name":"S_3","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -5891,6 +6045,7 @@
     {
       "name": "S_155",
       "rep": "4,CD|2,a,CD",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":4,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_24"},{"name":"S_1","shift":2},{"name":"S_2","shift":1},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5906,6 +6061,7 @@
     {
       "name": "S_156",
       "rep": "2CDE|3CDaE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_16"},{"name":"S_68"},{"name":"S_14"},{"name":"S_11","shift":1},{"name":"S_7"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5924,6 +6080,7 @@
     {
       "name": "S_157",
       "rep": "2CaD|2,3CD",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":2},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5939,6 +6096,7 @@
     {
       "name": "S_158",
       "rep": "2C3D|2CaD",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":2},{"name":"S_2","shift":1},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5958,6 +6116,7 @@
     {
       "name": "S_159",
       "rep": "2CD|5CaD",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_2","shift":1},{"name":"S_7"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5973,6 +6132,7 @@
     {
       "name": "S_160",
       "rep": "4C|a,22C",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_12"},{"name":"S_10"},{"name":"S_2","shift":1},{"name":"S_8"}]},
       "offsets": [
         {
@@ -5989,6 +6149,7 @@
     {
       "name": "S_161",
       "rep": "22CD|2CaD",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -6011,6 +6172,7 @@
     {
       "name": "S_162",
       "rep": "3CDaE|2,CDE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":4,"L":[1],"Z":[],"T":[{"name":"S_5"},{"name":"S_16"},{"name":"S_68"},{"name":"S_14"},{"name":"S_11","shift":1},{"name":"S_7"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -6026,6 +6188,7 @@
     {
       "name": "S_163",
       "rep": "CDa|22C2D",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[3],"Z":[0],"T":[{"name":"S_26"},{"name":"S_30"},{"name":"S_1"},{"name":"S_5"},{"name":"S_2","shift":1}]},
       "offsets": [
         {
@@ -6041,6 +6204,7 @@
     {
       "name": "S_164",
       "rep": "CDEa|2,2CDE",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[3],"Z":[],"T":[{"name":"S_26"},{"name":"S_30"},{"name":"S_32"},{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_14"},{"name":"S_2","shift":1},{"name":"S_3","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6057,6 +6221,7 @@
     {
       "name": "S_165",
       "rep": "CDa|3,5CD",
+      "repMinSpots": null,
       "genome": {"R":2,"D":0,"L":[1],"Z":[1,3],"T":[{"name":"S_44"},{"name":"S_20"},{"name":"S_41"},{"name":"S_22"},{"name":"S_1"},{"name":"S_15"},{"name":"S_13"},{"name":"S_6","shift":1}]},
       "offsets": [
         {
@@ -6072,6 +6237,7 @@
     {
       "name": "S_166",
       "rep": "CDa|35CD",
+      "repMinSpots": null,
       "genome": {"R":2,"D":0,"L":[1],"Z":[1],"T":[{"name":"S_44"},{"name":"S_20"},{"name":"S_22"},{"name":"S_1"},{"name":"S_15"},{"name":"S_3","shift":1},{"name":"S_13"},{"name":"S_6","shift":1}]},
       "offsets": [
         {
@@ -6087,6 +6253,7 @@
     {
       "name": "S_167",
       "rep": "CDa|12,CD",
+      "repMinSpots": 5,
       "genome": {"R":2,"D":0,"L":[1],"Z":[3],"T":[{"name":"S_22"},{"name":"S_1"},{"name":"S_10"},{"name":"S_2"},{"name":"S_15"},{"name":"S_6","shift":1}]},
       "offsets": [
         {
@@ -6104,6 +6271,7 @@
     {
       "name": "S_168",
       "rep": "5CDE|CDEa",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"name":"S_20"},{"name":"S_1"},{"name":"S_14"},{"name":"S_15"},{"name":"S_3","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6123,6 +6291,7 @@
     {
       "name": "S_169",
       "rep": "1CDE|CDEa",
+      "repMinSpots": 5,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"name":"S_20"},{"name":"S_1"},{"name":"S_14"},{"name":"S_15"},{"name":"S_3","shift":1}]},
       "offsets": [
         {
@@ -6139,6 +6308,7 @@
     {
       "name": "S_170",
       "rep": "3,2CD|3a,CD",
+      "repMinSpots": null,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"name":"S_41"},{"name":"S_1"},{"name":"S_2"},{"name":"S_2","shift":2},{"name":"S_11","shift":1},{"name":"S_18"}]},
       "offsets": [
         {
@@ -6154,6 +6324,7 @@
     {
       "name": "S_171",
       "rep": "3CaD|27CD8",
+      "repMinSpots": null,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_68"},{"name":"S_2"},{"name":"S_3","shift":1},{"name":"S_11","shift":1},{"name":"S_13"},{"name":"S_18"}]},
       "offsets": [
         {
@@ -6172,6 +6343,7 @@
     {
       "name": "S_172",
       "rep": "22CD|3a,CD",
+      "repMinSpots": null,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_2"},{"name":"S_11","shift":1},{"name":"S_13"},{"name":"S_18"}]},
       "offsets": [
         {
@@ -6188,6 +6360,7 @@
     {
       "name": "S_173",
       "rep": "22CD|3CaD",
+      "repMinSpots": null,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_68"},{"name":"S_2"},{"name":"S_3","shift":1},{"name":"S_11","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6206,6 +6379,7 @@
     {
       "name": "S_174",
       "rep": "CDEa|23,CDE",
+      "repMinSpots": null,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_2"},{"name":"S_14"},{"name":"S_3","shift":1},{"name":"S_13"},{"name":"S_6","shift":1}]},
       "offsets": [
         {
@@ -6221,6 +6395,7 @@
     {
       "name": "S_175",
       "rep": "CDEa|1,CDE",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_2"},{"name":"S_14"},{"name":"S_3","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6236,6 +6411,7 @@
     {
       "name": "S_176",
       "rep": "5CD|3CaD",
+      "repMinSpots": null,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"name":"S_1"},{"name":"S_68"},{"name":"S_2"},{"name":"S_3","shift":1},{"name":"S_11","shift":1},{"name":"S_6","shift":1},{"name":"S_18"}]},
       "offsets": [
         {
@@ -6255,6 +6431,7 @@
     {
       "name": "S_177",
       "rep": "3C|12,Ca",
+      "repMinSpots": null,
       "genome": {"R":2,"D":1,"L":[2],"Z":[],"T":[{"name":"S_40"},{"name":"S_5"},{"name":"S_5","shift":1},{"name":"S_12"},{"name":"S_1","shift":1},{"name":"S_51"},{"name":"S_4","shift":1}]},
       "offsets": [
         {
@@ -6272,6 +6449,7 @@
     {
       "name": "S_178",
       "rep": "3CaD|2,2CD",
+      "repMinSpots": null,
       "genome": {"R":2,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_32"},{"name":"S_1"},{"name":"S_5"},{"name":"S_68"},{"name":"S_2"},{"name":"S_2","shift":1},{"name":"S_3","shift":1},{"name":"S_11","shift":1}]},
       "offsets": [
         {
@@ -6290,6 +6468,7 @@
     {
       "name": "S_179",
       "rep": "2C2D|2CaD",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":3,"L":[1,2],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_8"}]},
       "offsets": [
         {
@@ -6307,6 +6486,7 @@
     {
       "name": "S_180",
       "rep": "2Ca|232C",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":3,"L":[1,2],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1}]},
       "offsets": [
         {
@@ -6324,6 +6504,7 @@
     {
       "name": "S_181",
       "rep": "2C2D|2,CDa",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":4,"L":[1,2,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_9"}]},
       "offsets": [
         {
@@ -6339,6 +6520,7 @@
     {
       "name": "S_182",
       "rep": "2C2D|2CDa",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":4,"L":[1,2,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_3","shift":1},{"name":"S_7"}]},
       "offsets": [
         {
@@ -6354,6 +6536,7 @@
     {
       "name": "S_183",
       "rep": "2C2D|a,2CD",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":4,"L":[1,2],"Z":[],"T":[{"name":"S_1"},{"name":"S_12"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_3","shift":1}]},
       "offsets": [
         {
@@ -6369,6 +6552,7 @@
     {
       "name": "S_184",
       "rep": "6C|2Ca",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":2,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_1","shift":2},{"name":"S_4"}]},
       "offsets": [
         {
@@ -6385,6 +6569,7 @@
     {
       "name": "S_185",
       "rep": "1,2,2,2,a",
+      "repMinSpots": null,
       "genome": {"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_55"},{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_2"}]},
       "offsets": [
         {
@@ -6405,6 +6590,7 @@
     {
       "name": "S_186",
       "rep": "CD|CEa|4,DE",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_5"},{"name":"S_1","shift":1},{"name":"S_1","shift":2},{"name":"S_3","shift":1},{"name":"S_6"}]},
       "offsets": [
         {
@@ -6420,6 +6606,7 @@
     {
       "name": "S_187",
       "rep": "24C|2Ca",
+      "repMinSpots": 5,
       "genome": {"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_1","shift":2},{"name":"S_4"}]},
       "offsets": [
         {
@@ -6438,6 +6625,7 @@
     {
       "name": "S_188",
       "rep": "3C|22C2a",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1,3,4],"Z":[],"T":[{"name":"S_21"},{"name":"S_37"},{"name":"S_1"},{"name":"S_19"},{"name":"S_19","shift":1},{"name":"S_25"}]},
       "offsets": [
         {
@@ -6453,6 +6641,7 @@
     {
       "name": "S_189",
       "rep": "3C|222Ca",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1,3,4],"Z":[],"T":[{"name":"S_23"},{"name":"S_1"},{"name":"S_5"},{"name":"S_19"},{"name":"S_19","shift":1},{"name":"S_2"},{"name":"S_25"}]},
       "offsets": [
         {
@@ -6468,6 +6657,7 @@
     {
       "name": "S_190",
       "rep": "2225a",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1,4],"Z":[],"T":[{"name":"S_63"},{"name":"S_54"},{"name":"S_31"},{"name":"S_23"},{"name":"S_1"},{"name":"S_11","shift":1},{"name":"S_25"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -6486,6 +6676,7 @@
     {
       "name": "S_191",
       "rep": "3a,2222",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1,4],"Z":[],"T":[{"name":"S_67"},{"name":"S_1"},{"name":"S_11","shift":1},{"name":"S_48"},{"name":"S_49"}]},
       "offsets": [
         {
@@ -6504,6 +6695,7 @@
     {
       "name": "S_192",
       "rep": "CDEa|3,2CDE",
+      "repMinSpots": null,
       "genome": {"R":4,"D":4,"L":[1],"Z":[],"T":[{"name":"S_20"},{"name":"S_26"},{"name":"S_41"},{"name":"S_21"},{"name":"S_1"},{"name":"S_16"},{"name":"S_14"},{"name":"S_15"},{"name":"S_3","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6520,6 +6712,7 @@
     {
       "name": "S_193",
       "rep": "3CDE|2CDaE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1,2],"Z":[],"T":[{"R":3,"D":1,"L":[0,2,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_27"},{"name":"S_1","shift":1},{"name":"S_34"},{"name":"S_2","shift":1}]},{"name":"S_38"},{"name":"S_28"},{"name":"S_21"},{"name":"S_23"},{"name":"S_1"},{"name":"S_5"},{"name":"S_7"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -6537,6 +6730,7 @@
     {
       "name": "S_194",
       "rep": "3CDE|3CDEa",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1,2],"Z":[],"T":[{"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_27"},{"name":"S_1","shift":1},{"name":"S_33"},{"name":"S_11"},{"name":"S_6"},{"name":"S_9"}]},{"name":"S_28"},{"name":"S_56"},{"name":"S_57"},{"name":"S_1"},{"name":"S_68"},{"name":"S_15"},{"name":"S_11","shift":1},{"name":"S_35"},{"name":"S_18"}]},
       "offsets": [
         {
@@ -6553,6 +6747,7 @@
     {
       "name": "S_195",
       "rep": "3CDE|2CDEa",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1,2],"Z":[],"T":[{"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_27"},{"name":"S_1","shift":1},{"name":"S_6"}]},{"name":"S_28"},{"name":"S_23"},{"name":"S_37"},{"name":"S_1"},{"name":"S_15"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -6570,6 +6765,7 @@
     {
       "name": "S_196",
       "rep": "3CDE|a,2CDE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1,2],"Z":[],"T":[{"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_6"}]},{"name":"S_21"},{"R":3,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_6"},{"name":"S_8"}]},{"name":"S_1"},{"name":"S_5"},{"name":"S_12"},{"name":"S_15"},{"name":"S_47"}]},
       "offsets": [
         {
@@ -6586,6 +6782,7 @@
     {
       "name": "S_197",
       "rep": "3CDE|2,a,CDE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1,2],"Z":[],"T":[{"R":3,"D":1,"L":[3],"Z":[],"T":[{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_8"}]},{"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_6"}]},{"name":"S_21"},{"name":"S_66"},{"name":"S_1"},{"name":"S_5"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -6601,6 +6798,7 @@
     {
       "name": "S_198",
       "rep": "3CDE|2a,CDE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1,2],"Z":[],"T":[{"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_69"},{"name":"S_4"},{"name":"S_6"}]},{"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_69"}]},{"name":"S_1"},{"name":"S_4","shift":1}]},
       "offsets": [
         {
@@ -6616,6 +6814,7 @@
     {
       "name": "S_199",
       "rep": "2,2227a8",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"R":2,"D":1,"L":[0,2,3],"Z":[],"T":[{"name":"S_17"},{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_9"}]},{"name":"S_30"},{"name":"S_1"},{"name":"S_5"},{"name":"S_17"},{"name":"S_48"},{"name":"S_25"},{"name":"S_9"}]},
       "offsets": [
         {
@@ -6634,6 +6833,7 @@
     {
       "name": "S_200",
       "rep": "4CDE|CDEa",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":0,"L":[1,3],"Z":[],"T":[{"R":3,"D":3,"L":[2],"Z":[0,1,2],"T":[{"name":"S_2"},{"name":"S_2","shift":1},{"name":"S_3"}]},{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_33"},{"name":"S_14"},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6649,6 +6849,7 @@
     {
       "name": "S_201",
       "rep": "CDEa|3C3DE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1],"Z":[],"T":[{"R":0,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_1","shift":1},{"name":"S_1","shift":2},{"name":"S_4"}]},{"name":"S_44"},{"R":2,"D":1,"L":[0],"Z":[0],"T":[{"name":"S_2","shift":1},{"name":"S_3"}]},{"name":"S_22"},{"name":"S_36"},{"name":"S_1"},{"name":"S_35"},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6664,6 +6865,7 @@
     {
       "name": "S_202",
       "rep": "2,a,26",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":0,"L":[1],"Z":[],"T":[{"name":"S_49"},{"name":"S_30"},{"R":3,"D":1,"L":[2,3],"Z":[],"T":[{"name":"S_24"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_8"}]},{"R":3,"D":3,"L":[2],"Z":[0,1,2],"T":[{"name":"S_2"},{"name":"S_2","shift":1},{"name":"S_3"}]},{"name":"S_1"},{"name":"S_5"},{"name":"S_12"},{"name":"S_47"},{"name":"S_8"}]},
       "offsets": [
         {
@@ -6679,6 +6881,7 @@
     {
       "name": "S_203",
       "rep": "CDEa|23CDE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":0,"L":[1],"Z":[],"T":[{"name":"S_31"},{"R":3,"D":2,"L":[0],"Z":[0,1],"T":[{"name":"S_2","shift":1},{"name":"S_6"}]},{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_14"},{"name":"S_15"},{"name":"S_3","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6696,6 +6899,7 @@
     {
       "name": "S_204",
       "rep": "CDEa|27CDE8",
+      "repMinSpots": 5,
       "genome": {"R":1,"D":0,"L":[1],"Z":[],"T":[{"R":3,"D":3,"L":[0],"Z":[0,1,2],"T":[{"name":"S_2","shift":1},{"name":"S_3"},{"name":"S_6"}]},{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_14"},{"name":"S_15"},{"name":"S_3","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6712,6 +6916,7 @@
     {
       "name": "S_205",
       "rep": "CDEa|2,3CDE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":2,"L":[1],"Z":[],"T":[{"name":"S_36"},{"R":3,"D":3,"L":[0],"Z":[0,1,2],"T":[{"name":"S_2","shift":1},{"name":"S_3"}]},{"name":"S_32"},{"name":"S_21"},{"name":"S_1"},{"name":"S_5"},{"name":"S_10"},{"name":"S_16"},{"name":"S_14"},{"name":"S_3","shift":1},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6728,6 +6933,7 @@
     {
       "name": "S_206",
       "rep": "3CDE|3CDaE",
+      "repMinSpots": null,
       "genome": {"R":1,"D":3,"L":[1,2],"Z":[],"T":[{"name":"S_40"},{"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_27"},{"name":"S_29"},{"name":"S_1","shift":1},{"name":"S_33"},{"name":"S_34"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"}]},{"name":"S_38"},{"name":"S_22"},{"R":3,"D":2,"L":[0,1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_29"},{"name":"S_1","shift":1},{"name":"S_3","shift":1},{"name":"S_4"}]},{"name":"S_28"},{"name":"S_1"},{"name":"S_68"},{"name":"S_11","shift":1},{"name":"S_35"},{"name":"S_18"}]},
       "offsets": [
         {
@@ -6744,6 +6950,7 @@
     {
       "name": "S_207",
       "rep": "CDEa|2,2,CDE",
+      "repMinSpots": 6,
       "genome": {"R":1,"D":4,"L":[2],"Z":[],"T":[{"R":2,"D":2,"L":[0],"Z":[0,1],"T":[{"name":"S_2","shift":1}]},{"name":"S_32"},{"name":"S_1"},{"name":"S_14"},{"name":"S_2","shift":1},{"name":"S_3","shift":1}]},
       "offsets": [
         {
@@ -6759,6 +6966,7 @@
     {
       "name": "S_208",
       "rep": "3CD|CD,23a",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":0,"L":[1,2],"Z":[],"T":[{"R":3,"D":2,"L":[0,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_39"},{"name":"S_3","shift":1},{"name":"S_4"},{"name":"S_6"}]},{"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_4"}]},{"name":"S_1"},{"name":"S_17","shift":1},{"name":"S_15"},{"name":"S_53"},{"name":"S_7"},{"name":"S_50"}]},
       "offsets": [
         {
@@ -6774,6 +6982,7 @@
     {
       "name": "S_209",
       "rep": "3CD|1a,CD",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":0,"L":[1,2],"Z":[],"T":[{"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_4"}]},{"name":"S_1"},{"name":"S_15"},{"name":"S_50"},{"name":"S_59"},{"name":"S_9","shift":1}]},
       "offsets": [
         {
@@ -6790,6 +6999,7 @@
     {
       "name": "S_210",
       "rep": "CDEa|3,3CDE",
+      "repMinSpots": null,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"R":0,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_1","shift":1},{"name":"S_1","shift":2},{"name":"S_4"}]},{"name":"S_44"},{"R":1,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_33"},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_6"}]},{"name":"S_20"},{"name":"S_41"},{"name":"S_22"},{"name":"S_36"},{"name":"S_1"},{"name":"S_14"},{"name":"S_15"},{"name":"S_35"},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6805,6 +7015,7 @@
     {
       "name": "S_211",
       "rep": "CDEa|33CDE",
+      "repMinSpots": null,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"R":0,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_1","shift":1},{"name":"S_1","shift":2},{"name":"S_4"}]},{"name":"S_44"},{"name":"S_20"},{"name":"S_1"},{"name":"S_14"},{"name":"S_15"},{"name":"S_35"},{"name":"S_13"}]},
       "offsets": [
         {
@@ -6820,6 +7031,7 @@
     {
       "name": "S_212",
       "rep": "1CD|3CaD",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":0,"L":[1],"Z":[],"T":[{"R":3,"D":1,"L":[0],"Z":[0],"T":[{"name":"S_1","shift":1},{"name":"S_6"}]},{"name":"S_1"},{"name":"S_68"},{"name":"S_2"},{"name":"S_3","shift":1},{"name":"S_18"}]},
       "offsets": [
         {
@@ -6838,6 +7050,7 @@
     {
       "name": "S_213",
       "rep": "CDEa|2,3,CDE",
+      "repMinSpots": null,
       "genome": {"R":2,"D":2,"L":[1],"Z":[],"T":[{"R":1,"D":1,"L":[0],"Z":[0,2],"T":[{"name":"S_2","shift":1}]},{"name":"S_41"},{"name":"S_32"},{"name":"S_21"},{"name":"S_1"},{"name":"S_16"},{"name":"S_14"},{"name":"S_3","shift":1}]},
       "offsets": [
         {
@@ -6853,6 +7066,7 @@
     {
       "name": "S_214",
       "rep": "4,25a",
+      "repMinSpots": 6,
       "genome": {"R":2,"D":3,"L":[0,1,2],"Z":[],"T":[{"name":"S_62"},{"name":"S_40"},{"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_5"},{"name":"S_19"},{"name":"S_27"},{"name":"S_1","shift":1},{"name":"S_39"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_9"}]},{"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_10"},{"name":"S_27"},{"name":"S_29"},{"name":"S_1","shift":1},{"name":"S_39"},{"name":"S_2","shift":1},{"name":"S_4"}]},{"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_39"},{"name":"S_4"},{"name":"S_6"}]},{"name":"S_22"},{"name":"S_64"},{"name":"S_1"},{"name":"S_53"},{"name":"S_7"},{"name":"S_18"}]},
       "offsets": [
         {
@@ -6868,6 +7082,7 @@
     {
       "name": "S_215",
       "rep": "3CDE|3,CDEa",
+      "repMinSpots": null,
       "genome": {"R":2,"D":3,"L":[1,2],"Z":[],"T":[{"R":1,"D":4,"L":[0,3],"Z":[],"T":[{"name":"S_27"},{"name":"S_33"},{"name":"S_34"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"}]},{"name":"S_40"},{"name":"S_38"},{"name":"S_22"},{"name":"S_28"},{"name":"S_61"},{"name":"S_1"},{"name":"S_68"},{"name":"S_11","shift":1},{"name":"S_35"},{"name":"S_18"}]},
       "offsets": [
         {
@@ -6883,6 +7098,7 @@
     {
       "name": "S_216",
       "rep": "3CaD|2,2,CD",
+      "repMinSpots": null,
       "genome": {"R":2,"D":4,"L":[1,2],"Z":[],"T":[{"R":3,"D":2,"L":[0],"Z":[0,1],"T":[{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_6"}]},{"name":"S_1"},{"name":"S_68"},{"name":"S_2"},{"name":"S_2","shift":1},{"name":"S_3","shift":1},{"name":"S_11","shift":1}]},
       "offsets": [
         {
@@ -6901,6 +7117,7 @@
     {
       "name": "S_217",
       "rep": "3,2227a8",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1,2,4],"Z":[],"T":[{"name":"S_20"},{"R":1,"D":4,"L":[0,1,2,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"}]},{"R":1,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"},{"name":"S_9"}]},{"R":3,"D":2,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_6"},{"name":"S_9"}]},{"name":"S_23"},{"name":"S_1"},{"name":"S_11","shift":1},{"name":"S_48"},{"name":"S_25"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -6919,6 +7136,7 @@
     {
       "name": "S_218",
       "rep": "3,2222a",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1,4],"Z":[],"T":[{"name":"S_20"},{"R":1,"D":4,"L":[0,1,2,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_7"}]},{"name":"S_23"},{"name":"S_37"},{"name":"S_1"},{"name":"S_11","shift":1},{"name":"S_25"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -6937,6 +7155,7 @@
     {
       "name": "S_219",
       "rep": "227382a",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1,4],"Z":[],"T":[{"name":"S_20"},{"R":1,"D":4,"L":[0,1],"Z":[],"T":[{"name":"S_19"},{"name":"S_27"},{"name":"S_29"},{"name":"S_2","shift":1},{"name":"S_4"}]},{"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_6"}]},{"name":"S_23"},{"name":"S_37"},{"name":"S_1"},{"name":"S_25"},{"name":"S_45"},{"name":"S_52"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -6955,6 +7174,7 @@
     {
       "name": "S_220",
       "rep": "122a2",
+      "repMinSpots": 5,
       "genome": {"R":4,"D":0,"L":[1,4],"Z":[],"T":[{"name":"S_20"},{"R":1,"D":4,"L":[0,1],"Z":[],"T":[{"name":"S_19"},{"name":"S_27"},{"name":"S_2","shift":1}]},{"R":3,"D":1,"L":[0,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_1","shift":1},{"name":"S_6"}]},{"name":"S_1"},{"name":"S_25"},{"name":"S_45"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -6973,6 +7193,7 @@
     {
       "name": "S_221",
       "rep": "2252a",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1,4],"Z":[],"T":[{"name":"S_20"},{"R":1,"D":4,"L":[0,1],"Z":[],"T":[{"name":"S_19"},{"name":"S_29"},{"name":"S_2","shift":1},{"name":"S_4"}]},{"name":"S_23"},{"name":"S_37"},{"name":"S_1"},{"name":"S_25"},{"name":"S_52"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -6991,6 +7212,7 @@
     {
       "name": "S_222",
       "rep": "3,a,26",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1,4],"Z":[],"T":[{"name":"S_20"},{"name":"S_60"},{"name":"S_22"},{"name":"S_65"},{"R":3,"D":4,"L":[1,3],"Z":[],"T":[{"name":"S_1"},{"name":"S_1","shift":1},{"name":"S_2","shift":1},{"name":"S_4"},{"name":"S_6"},{"name":"S_8"}]},{"R":3,"D":4,"L":[3],"Z":[],"T":[{"name":"S_1"},{"name":"S_24"},{"name":"S_2","shift":1},{"name":"S_3"},{"name":"S_4"},{"name":"S_6"}]},{"name":"S_1"},{"name":"S_11","shift":1},{"name":"S_49"},{"name":"S_18"},{"name":"S_47"}]},
       "offsets": [
         {
@@ -7006,6 +7228,7 @@
     {
       "name": "S_223",
       "rep": "222738a",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1,4],"Z":[],"T":[{"R":1,"D":4,"L":[0,1,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_27"},{"name":"S_2","shift":1},{"name":"S_11"},{"name":"S_4"},{"name":"S_6"},{"name":"S_7"},{"name":"S_9"}]},{"name":"S_54"},{"name":"S_31"},{"name":"S_23"},{"name":"S_1"},{"name":"S_11","shift":1},{"name":"S_25"},{"name":"S_45"},{"name":"S_13"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -7024,6 +7247,7 @@
     {
       "name": "S_224",
       "rep": "1222a",
+      "repMinSpots": 5,
       "genome": {"R":4,"D":0,"L":[1,4],"Z":[],"T":[{"R":1,"D":4,"L":[0,1,3],"Z":[],"T":[{"name":"S_19"},{"name":"S_27"},{"name":"S_6"},{"name":"S_7"}]},{"name":"S_1"},{"name":"S_25"},{"name":"S_45"},{"name":"S_13"},{"name":"S_7"}]},
       "offsets": [
         {
@@ -7042,6 +7266,7 @@
     {
       "name": "S_225",
       "rep": "CDa|3C5D",
+      "repMinSpots": null,
       "genome": {"R":4,"D":0,"L":[1],"Z":[3],"T":[{"name":"S_20"},{"R":2,"D":1,"L":[0],"Z":[0],"T":[{"name":"S_2","shift":1},{"name":"S_3"}]},{"name":"S_22"},{"name":"S_36"},{"name":"S_1"},{"name":"S_6","shift":1}]},
       "offsets": [
         {
@@ -7057,6 +7282,7 @@
     {
       "name": "Z_1",
       "rep": "2ba",
+      "repMinSpots": 3,
       "offsets": [
         {
           "offset": 0,
@@ -7067,8 +7293,8 @@
               {"encoding":"2,ba","minSpots":3},
               {"encoding":"b,2a","minSpots":5},
               {"encoding":"2,b,a","minSpots":5},
-              {"encoding":"35,ba","minSpots":null},
-              {"encoding":"3738,ba","minSpots":null}
+              {"encoding":"35,ba","minSpots":6},
+              {"encoding":"3738,ba","minSpots":6}
             ]
           }
         },
@@ -7088,6 +7314,7 @@
     {
       "name": "Z_2",
       "rep": "a,5b",
+      "repMinSpots": 6,
       "offsets": [
         {
           "offset": 0,
@@ -7102,6 +7329,7 @@
     {
       "name": "Z_3",
       "rep": "37a8b",
+      "repMinSpots": null,
       "offsets": [
         {
           "offset": 0,
@@ -7117,6 +7345,7 @@
     {
       "name": "Z_4",
       "rep": "2,b,2a",
+      "repMinSpots": 6,
       "offsets": [
         {
           "offset": 0,
@@ -7131,12 +7360,13 @@
     {
       "name": "Z_5",
       "rep": "223,ab",
+      "repMinSpots": 4,
       "offsets": [
         {
           "offset": 0,
           "double": {
             "elements": [
-              {"encoding":"2728,ab","minSpots":null}
+              {"encoding":"2728,ab","minSpots":4}
             ]
           }
         }

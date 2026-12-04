@@ -1,7 +1,6 @@
 #include "boundary.hpp"
 
 #include <algorithm>
-#include <unordered_map>
 
 namespace stalks {
 
@@ -38,35 +37,47 @@ void validateJoints(const Bnd& b) {
 
 namespace {
 
-// A walk with joint tokens tagged by pair id (-1 for non-joint tokens).
-using TaggedWalk = std::vector<std::pair<Token, int>>;
+// Joint pair id per position (-1 for non-joint tokens), plus the pair count.
+struct JointIds {
+    std::vector<int> at;
+    std::size_t pairs = 0;
+};
 
-TaggedWalk withIds(const Bnd& b) {
+JointIds jointIds(const Bnd& b) {
+    JointIds ids;
+    ids.at.assign(b.size(), -1);
     const auto pairs = jointPairs(b);
-    std::vector<int> idAt(b.size(), -1);
+    ids.pairs = pairs.size();
     for (int k = 0; k < static_cast<int>(pairs.size()); ++k) {
-        idAt[pairs[k].first] = k;
-        idAt[pairs[k].second] = k;
+        ids.at[static_cast<std::size_t>(pairs[static_cast<std::size_t>(k)].first)] = k;
+        ids.at[static_cast<std::size_t>(pairs[static_cast<std::size_t>(k)].second)] = k;
     }
-    TaggedWalk walk(b.size());
-    for (size_t i = 0; i < b.size(); ++i)
-        walk[i] = {b[i], idAt[i]};
-    return walk;
+    return ids;
 }
 
-Bnd reemit(const TaggedWalk& walk) {
+// The closed walk read from `start` in direction `step` (+1 forward, -1 reversed), joints
+// re-emitted in first-seen Dyck form. `seen` is scratch space sized to the pair count.
+Bnd emitFrom(const Bnd& b, const JointIds& ids, std::vector<char>& seen, int start, int step) {
+    const int n = static_cast<int>(b.size());
     Bnd out;
-    out.reserve(walk.size());
-    std::unordered_map<int, bool> seen;
-    for (const auto& [tok, id] : walk) {
-        if (id < 0)
-            out.push_back(tok);
-        else if (!seen[id]) {
-            seen[id] = true;
+    out.reserve(b.size());
+    std::fill(seen.begin(), seen.end(), char(0));
+    int at = start;
+    for (int i = 0; i < n; ++i) {
+        const int id = ids.at[static_cast<std::size_t>(at)];
+        if (id < 0) {
+            out.push_back(b[static_cast<std::size_t>(at)]);
+        } else if (!seen[static_cast<std::size_t>(id)]) {
+            seen[static_cast<std::size_t>(id)] = 1;
             out.push_back(JOINTSTART);
         } else {
             out.push_back(JOINTEND);
         }
+        at += step;
+        if (at == n)
+            at = 0;
+        else if (at < 0)
+            at = n - 1;
     }
     return out;
 }
@@ -78,41 +89,48 @@ Bnd rotated(const Bnd& b, int shift) {
         return b;
     const int n = static_cast<int>(b.size());
     shift = ((shift % n) + n) % n;
-    auto walk = withIds(b);
-    std::rotate(walk.begin(), walk.begin() + shift, walk.end());
-    return reemit(walk);
+    const JointIds ids = jointIds(b);
+    std::vector<char> seen(ids.pairs);
+    return emitFrom(b, ids, seen, shift, +1);
 }
 
 Bnd mirrored(const Bnd& b) {
-    auto walk = withIds(b);
-    std::reverse(walk.begin(), walk.end());
-    return reemit(walk);
+    if (b.empty())
+        return b;
+    const JointIds ids = jointIds(b);
+    std::vector<char> seen(ids.pairs);
+    return emitFrom(b, ids, seen, static_cast<int>(b.size()) - 1, -1);
+}
+
+CanonRotation canonicalRotationShifts(const Bnd& b) {
+    CanonRotation out;
+    if (b.size() < 2) {
+        out.canon = b;
+        out.shifts = {0};
+        return out;
+    }
+    const JointIds ids = jointIds(b);
+    std::vector<char> seen(ids.pairs);
+    for (int s = 0; s < static_cast<int>(b.size()); ++s) {
+        Bnd r = emitFrom(b, ids, seen, s, +1);
+        if (s == 0 || r < out.canon) {
+            out.canon = std::move(r);
+            out.shifts.assign(1, s);
+        } else if (r == out.canon) {
+            out.shifts.push_back(s);
+        }
+    }
+    return out;
 }
 
 Bnd canonicalRotation(const Bnd& b, int* outShift) {
-    Bnd best = rotated(b, 0);
-    int bestShift = 0;
-    for (int s = 1; s < static_cast<int>(b.size()); ++s) {
-        Bnd r = rotated(b, s);
-        if (r < best) {
-            best = std::move(r);
-            bestShift = s;
-        }
-    }
+    CanonRotation cr = canonicalRotationShifts(b);
     if (outShift)
-        *outShift = bestShift;
-    return best;
+        *outShift = cr.shifts.front();
+    return std::move(cr.canon);
 }
 
-std::vector<int> canonicalShifts(const Bnd& b) {
-    const Bnd canon = canonicalRotation(b);
-    std::vector<int> shifts;
-    const int n = std::max<int>(1, static_cast<int>(b.size()));
-    for (int s = 0; s < n; ++s)
-        if (rotated(b, s) == canon)
-            shifts.push_back(s);
-    return shifts;
-}
+std::vector<int> canonicalShifts(const Bnd& b) { return canonicalRotationShifts(b).shifts; }
 
 std::vector<int> bodyParts(const Bnd& b) {
     std::vector<int> ids(b.size());

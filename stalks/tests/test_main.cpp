@@ -1925,6 +1925,26 @@ void testRegression() {
     checkEqInt(treeCount(3), 175, "3-spot base position count");
 }
 
+// GameGraph registers each minimal subposition under the serialization of a canonical position's
+// own component, and analyze.cpp's valueOf looks nodes up by that serialization directly (no
+// re-canonicalization). That is only sound if every component of a canonical position is itself
+// canonical -- checked here over the whole 2..4-spot game tree.
+void testCanonicalComponents() {
+    using namespace stalks;
+    long long parts = 0, notCanonical = 0;
+    for (int n = 2; n <= 4; ++n)
+        for (const std::string& enc : reachablePositions(n))
+            for (const Component& c : parsePosition(enc).components) {
+                Position one;
+                one.components.push_back(c);
+                ++parts;
+                if (serialize(canonicalize(one)) != serialize(one))
+                    ++notCanonical;
+            }
+    CHECK(parts > 0);
+    checkEqInt(notCanonical, 0, "components of canonical positions are canonical (2..4-spot)");
+}
+
 void testDriver() {
     using namespace stalks;
 
@@ -2153,10 +2173,13 @@ int main() {
             (env[0] && std::string(env) != "1") ? std::string(env) : std::string("stalks/saves");
         std::filesystem::create_directories(dir);
         auto startPos = [](int n) { return stalks::parsePosition(startEncoding(n)); };
+        // STALKS_SAVE_MASTERS_MAX=<n> stops at n spots (default 7, which takes hours).
+        const char* maxEnv = std::getenv("STALKS_SAVE_MASTERS_MAX");
+        const int maxSpots = (maxEnv && std::atoi(maxEnv) >= 2) ? std::atoi(maxEnv) : 7;
         bool allGood = true;
         auto masters = [&](stalks::GameGraph::Mode mode, const char* tag) {
             stalks::GameGraph g(mode);
-            for (int n = 2; n <= 7; ++n) {
+            for (int n = 2; n <= maxSpots; ++n) {
                 const auto t0 = std::chrono::steady_clock::now();
                 int off = 0;
                 stalks::Node* root = g.ensure(startPos(n), &off);  // reuses everything already built
@@ -2288,6 +2311,7 @@ int main() {
         testSpecialPointCollections();
         testMultiRegionRepTarget();
         testQuickNimber();
+        testCanonicalComponents();
         testDriver();
         testRegression();
     } catch (const std::exception& e) {

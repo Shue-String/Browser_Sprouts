@@ -70,16 +70,18 @@ void writeQuickCanonRoot(std::string& out, const std::string& enc, int offset, i
     out += "}";
 }
 
-// Value an arbitrary canonical position by combining its minimal-subposition node values (XOR for
-// the nimber, sum for the move bounds). Every minimal subposition reachable in the subtree is a
-// node in `g` (build() creates a node for each subposition of every sum it encounters), so a
-// play-child of a sum root -- which is never itself a node -- is still valued from its parts.
+// Value a canonical position against the EXACT graph by combining its minimal-subposition node
+// values (XOR for the nimber, sum for the move bounds). Every minimal subposition reachable in the
+// subtree is a node in `g` (build() creates a node for each subposition of every sum it
+// encounters), so a play-child of a sum root -- which is never itself a node -- is still valued
+// from its parts. `q` must be canonical: each component's serialization is then exactly the key
+// build() registered that subposition under, so the lookup needs no parse or re-canonicalization.
 Val valueOf(const GameGraph& g, const Position& q) {
     Val v;
     for (const auto& comp : q.components) {
         Position one;
         one.components.push_back(comp);
-        const Node* n = g.find(serialize(one));
+        const Node* n = g.findCanonical(serialize(one));
         if (!n)
             continue;  // defensive: should not happen for reachable children
         v.nimber ^= n->nimber;
@@ -175,22 +177,18 @@ constexpr int kMaxLives2 = 32;   // 16 lives
 // expensive in a way the isolated-spot benchmark didn't exercise.
 constexpr int kChildrenLives2Cap = 200;  // 100 lives
 
-int maxSubLives2(const Position& p) {
-    int m = 0;
-    for (const auto& comp : p.components)
-        m = std::max(m, comp.lives2());
-    return m;
-}
-
-// Whether every minimal subposition of `p` already has a node in `g`. When true, reporting `p`
-// costs nothing regardless of its size -- a prior analysis already built its parts (e.g. it's a
-// child of a position whose game tree was already computed), so the size gate would otherwise
-// wrongly hide data that's already sitting in the graph.
+// Whether every minimal subposition of `p` (a structural-canonical position) already has a node in
+// `g`. When true, reporting `p` costs nothing regardless of its size -- a prior analysis already
+// built its parts (e.g. it's a child of a position whose game tree was already computed), so the
+// size gate would otherwise wrongly hide data that's already sitting in the graph.
 bool allComponentsKnown(const GameGraph& g, const Position& p) {
     for (const auto& comp : p.components) {
         Position one;
         one.components.push_back(comp);
-        const Node* n = g.find(serialize(one));
+        // The exact graph's keys are structural-canonical, as `p` already is; the quick graph's
+        // are quick-canon, which find() reduces to.
+        const std::string enc = serialize(one);
+        const Node* n = g.mode() == GameGraph::Mode::Exact ? g.findCanonical(enc) : g.find(enc);
         // A placeholder is cheap to have around (see placeholderFor) -- it doesn't mean the cost
         // of a full valuation has actually been paid, so it must not count as "known" here.
         if (!n || n->placeholder)
@@ -319,17 +317,18 @@ std::string fullAnalysis(const Position& p, const std::string& canon) {
     out += "]";
 
     // Play-children of the whole position (works for sum roots too, whose node has no children).
+    // Enumerated and valued once; the quick-canon view below reuses both.
+    const auto kids = childrenAllWithMoveTag(p);
+    std::vector<Val> kidVals;
+    kidVals.reserve(kids.size());
     out += ",\"children\":[";
-    {
-        bool first = true;
-        for (const auto& [kid, tag] : childrenAllWithMoveTag(p)) {
-            if (!first)
-                out += ',';
-            first = false;
-            const Val v = valueOf(g, kid);
-            writeChild(out, serialize(kid), v, subposCount(kid), kid.lives2() / 2, &tag, nullptr,
-                       movetypeFor(p, tag, kid));
-        }
+    for (std::size_t i = 0; i < kids.size(); ++i) {
+        const auto& [kid, tag] = kids[i];
+        if (i)
+            out += ',';
+        kidVals.push_back(valueOf(g, kid));
+        writeChild(out, serialize(kid), kidVals.back(), subposCount(kid), kid.lives2() / 2, &tag,
+                   nullptr, movetypeFor(p, tag, kid));
     }
     out += "]";
 
@@ -348,12 +347,12 @@ std::string fullAnalysis(const Position& p, const std::string& canon) {
     {
         std::set<std::string> seen;
         bool first = true;
-        for (const auto& kid : childrenAll(p)) {
-            const QuickCanonResult qk = quickCanon(kid);
+        for (std::size_t i = 0; i < kids.size(); ++i) {
+            const QuickCanonResult qk = quickCanon(kids[i].first);
             const std::string enc = serialize(qk.rep);
             if (!seen.insert(enc + '|' + std::to_string(qk.offset)).second)
                 continue;
-            const Val v = valueOf(g, kid);
+            const Val& v = kidVals[i];
             if (!first)
                 out += ',';
             first = false;
@@ -426,8 +425,7 @@ std::string quickAnalysis(const Position& p, const std::string& canon) {
             const std::string enc = serialize(qk.rep);
             if (!seen.insert(enc + '|' + std::to_string(qk.offset)).second)
                 continue;
-            int off = 0;
-            const Node* kn = g.ensure(kid, &off);
+            const Node* kn = g.ensureCanonical(qk.rep);  // already reduced: not quick-canon'd again
             if (!first)
                 out += ',';
             first = false;
@@ -436,7 +434,7 @@ std::string quickAnalysis(const Position& p, const std::string& canon) {
             out += ",\"offset\":";
             jsonInt(out, qk.offset);
             appendKey(out, kNimberKey);
-            jsonInt(out, kn->nimber ^ off);  // true game value of the child
+            jsonInt(out, kn->nimber ^ qk.offset);  // true game value of the child
             appendKey(out, kSubposCountKey);
             jsonInt(out, static_cast<int>(qk.rep.components.size()));
             out += "}";
@@ -446,6 +444,29 @@ std::string quickAnalysis(const Position& p, const std::string& canon) {
     return out;
 }
 
+// {"ok":false,"reason":<reason>,"message":<message>}
+std::string errorJson(const char* reason, const std::string& message) {
+    std::string err = "{\"ok\":false,\"reason\":\"";
+    err += reason;
+    err += "\",\"message\":";
+    jsonStr(err, message);
+    err += "}";
+    return err;
+}
+
+// Append one valued child to a children array: `raw` is the result of move `tag` on the
+// decompressed parent `d`. Canonicalized and validated here; never deduped.
+void appendTrackedChild(std::string& out, bool& first, const GameGraph& g, const Position& d,
+                        const Position& raw, const MoveTag& tag) {
+    Position child = canonicalize(raw);
+    child.validate();
+    const Val v = valueOf(g, child);
+    if (!first)
+        out += ',';
+    first = false;
+    writeChild(out, serialize(child), v, subposCount(child), child.lives2() / 2, &tag, nullptr,
+               movetypeFor(d, tag, child));
+}
 }  // namespace
 
 std::string canonOnly(const std::string& enc) {
@@ -459,10 +480,8 @@ std::string canonFullOnly(const std::string& enc) {
 std::string childrenTrackedJson(const std::string& enc) {
     try {
         const Position p = parsePosition(enc);
-        if (maxSubLives2(p) > kMaxLives2) {
-            std::string err = "{\"ok\":false,\"reason\":\"too-large\"}";
-            return err;
-        }
+        if (maxSubLives2(p) > kMaxLives2)
+            return "{\"ok\":false,\"reason\":\"too-large\"}";
         // ensure() builds (and values) the full subtree rooted at p's canonical form -- cheap at
         // this size (see the kMaxLives2 gate above) and exactly what real nimbers here need, since
         // valueOf only finds a position that's already a built node. Matches fullAnalysis's own
@@ -483,71 +502,39 @@ std::string childrenTrackedJson(const std::string& enc) {
         out += "]}";
         return out;
     } catch (const EncodingError& e) {
-        std::string err = "{\"ok\":false,\"reason\":\"parse-error\",\"message\":";
-        jsonStr(err, e.what());
-        err += "}";
-        return err;
+        return errorJson("parse-error", e.what());
     }
 }
 
 std::string regionMovesTrackedJson(const std::string& enc, int component, int region, int boundary, int token) {
     try {
         const Position p = parsePosition(enc);
-        if (component < 0 || static_cast<std::size_t>(component) >= p.components.size()) {
-            return "{\"ok\":false,\"reason\":\"bad-move\",\"message\":\"component index out of range\"}";
-        }
-        if (maxSubLives2(p) > kMaxLives2) {
+        if (component < 0 || static_cast<std::size_t>(component) >= p.components.size())
+            return errorJson("bad-move", "component index out of range");
+        if (maxSubLives2(p) > kMaxLives2)
             return "{\"ok\":false,\"reason\":\"too-large\"}";
-        }
         exactGraph().ensure(p);  // see childrenTrackedJson -- same valuing rationale
         const GameGraph& g = exactGraph();
-        // enclosureMoves/joinMoves refuse to run at all if ANY boundary of the component still holds
-        // a compressed pseudo-point (3/4/5/6) ANYWHERE in it -- not just in the target's own boundary
-        // -- so a Hollow/Split/Triplet organ elsewhere in the SAME component as the DisaPoint (`enc`
-        // is `analyze().canon`, which can legitimately still contain one -- see collectGenetics.ts's
-        // corrected note on this) silently made this whole function throw "decompress pseudo-points
-        // before generating moves", which computeLReachable's caller then swallowed into an empty L
-        // set. Mirror childrenAllWithMoveTag's own fix for the exact same class of bug: decompress
-        // before enumerating/applying moves. Component count and (for any region/boundary that isn't
-        // itself the one being expanded) region/boundary/token indices are unchanged by decompression
-        // (interior regions are only ever APPENDED after existing ones) -- ensure()/valuing above
-        // intentionally still uses the original `p`, matching every sibling function's pattern.
+        // Moves are enumerated on the decompressed form: enclosureMoves/joinMoves refuse a
+        // component holding a compressed pseudo-point ANYWHERE, not just in the target's own
+        // boundary. Decompression only appends interior regions, so the caller's (component,
+        // region, boundary, token) still addresses the same token.
         const Position d = p.decompressed();
-        const Component& c = d.components[static_cast<std::size_t>(component)];
+        const std::size_t k = static_cast<std::size_t>(component);
+        const Component& c = d.components[k];
 
         std::string out = "{\"ok\":true,\"children\":[";
         bool first = true;
-        auto emit = [&](Position&& raw, const MoveTag& tag) {
-            Position child = canonicalize(raw);
-            child.validate();
-            const Val v = valueOf(g, child);
-            if (!first)
-                out += ',';
-            first = false;
-            writeChild(out, serialize(child), v, subposCount(child), child.lives2() / 2, &tag, nullptr,
-                       movetypeFor(d, tag, child));
-        };
-
-        // enclosureMoves/joinMoves enumerate every legal move of the WHOLE component; filter down to
-        // the ones that touch (region, boundary, token) -- i.e. target's own DisaPoint occurrence.
-        // This is the ground-truth counterpart to the TS side's old "transplant a move the engine's
-        // own (deduped) children list happened to keep, and hope the boundary indices line up"
-        // approach, which silently missed an L-move whenever its result coincided with a
-        // differently-shaped-but-isomorphic move elsewhere in the position (the engine's children
-        // dedup keeps only the first-generated MoveTag for a given canonical result) -- e.g. joining
-        // a DisaPoint straight to a scab in its own region can land on the exact same position as
-        // self-enclosing its detached-pair region, and only one of those two MoveTags survives dedup.
-        // Enumerating directly here needs no such correspondence: every move that structurally
-        // touches the target token is included, however its resulting position happens to compare to
-        // anything else.
+        // Every move of the component that touches the target token, however its resulting
+        // position compares to any other move's: a children list deduped by canonical result keeps
+        // only the first move reaching each child, which can hide a move on this token behind an
+        // isomorphic one elsewhere in the position.
         for (const auto& mv : enclosureMoves(c)) {
             if (static_cast<int>(mv.region) != region || static_cast<int>(mv.boundary) != boundary)
                 continue;
             if (mv.i != token && mv.j != token)
                 continue;
-            emit(applyEnclosure(d, static_cast<std::size_t>(component), mv),
-                 MoveTag{MoveKind::Enclosure, static_cast<std::size_t>(component), mv.region, mv.boundary,
-                         mv.mask, 0, 0, mv.i, mv.j});
+            appendTrackedChild(out, first, g, d, applyEnclosure(d, k, mv), moveTag(k, mv));
         }
         for (const auto& mv : joinMoves(c)) {
             if (static_cast<int>(mv.region) != region)
@@ -556,82 +543,41 @@ std::string regionMovesTrackedJson(const std::string& enc, int component, int re
                                   (static_cast<int>(mv.b2) == boundary && mv.j == token);
             if (!touches)
                 continue;
-            emit(applyJoin(d, static_cast<std::size_t>(component), mv),
-                 MoveTag{MoveKind::Join, static_cast<std::size_t>(component), mv.region, 0, 0, mv.b1, mv.b2,
-                         mv.i, mv.j});
+            appendTrackedChild(out, first, g, d, applyJoin(d, k, mv), moveTag(k, mv));
         }
 
         out += "]}";
         return out;
     } catch (const EncodingError& e) {
-        std::string err = "{\"ok\":false,\"reason\":\"engine-error\",\"message\":";
-        jsonStr(err, e.what());
-        err += "}";
-        return err;
+        return errorJson("engine-error", e.what());
     }
 }
 
 std::string allMovesTrackedJson(const std::string& enc) {
     try {
         const Position p = parsePosition(enc);
-        if (maxSubLives2(p) > kMaxLives2) {
+        if (maxSubLives2(p) > kMaxLives2)
             return "{\"ok\":false,\"reason\":\"too-large\"}";
-        }
         exactGraph().ensure(p);
         const GameGraph& g = exactGraph();
-
-        // Decompress before enumerating, same fix and same reason as regionMovesTrackedJson just
-        // above: enclosureMoves/joinMoves throw outright if ANY boundary of the component still holds
-        // a compressed pseudo-point. The caller (analyzeTEntry) is documented to always pass an
-        // already-decompressed `enc`, so this is normally a no-op, but doing it unconditionally here
-        // too costs nothing and removes the same latent failure mode for good. Declared before `emit`
-        // so the lambda can capture it for movetypeFor.
+        // Decompressed before enumerating, for the same reason as regionMovesTrackedJson.
         const Position d = p.decompressed();
 
+        // Every legal Enclosure/Join move of every live component, with NO dedup by canonical
+        // result: two moves that are canonically identical through a genuine structural symmetry
+        // (e.g. two isomorphic detached-pair regions, each self-enclosable to the same result) are
+        // both reported, so a caller tracing one specific token through a move can find the move
+        // that actually preserves it.
         std::string out = "{\"ok\":true,\"children\":[";
         bool first = true;
-        auto emit = [&](Position&& raw, const MoveTag& tag) {
-            Position child = canonicalize(raw);
-            child.validate();
-            const Val v = valueOf(g, child);
-            if (!first)
-                out += ',';
-            first = false;
-            writeChild(out, serialize(child), v, subposCount(child), child.lives2() / 2, &tag, nullptr,
-                       movetypeFor(d, tag, child));
-        };
-
-        // Every legal Enclosure/Join move of every (non-dead) component, with NO dedup by canonical
-        // result -- unlike childrenTrackedJson/childrenAllWithMoveTag's `seen.insert(serialize(child))`,
-        // which keeps only the first MoveTag reaching any given canonical child. That dedup is correct
-        // for "list the children of this position" but wrong for retracing a SPECIFIC tracked token's
-        // provenance through a grandchild move: when two moves are canonically identical because of a
-        // genuine structural symmetry (e.g. two isomorphic detached-pair regions, each self-enclosable
-        // to the same canonical result), only one of the two keeps a MoveTag, and if that one doesn't
-        // happen to be the move that preserves the caller's tracked token, provenance-based bypass
-        // detection sees "target not found" and wrongly reports no match -- even though the OTHER
-        // (deduped-away) move would have preserved it and, by the same symmetry, matches just as well.
-        // See collectGenetics.ts's analyzeTEntry, the caller this exists for (the Grandparent Bypass
-        // grandchild retrace).
-        for (std::size_t k = 0; k < d.components.size(); ++k) {
-            if (d.components[k].dead)
-                continue;
-            const Component& c = d.components[k];
-            for (const auto& mv : enclosureMoves(c))
-                emit(applyEnclosure(d, k, mv),
-                     MoveTag{MoveKind::Enclosure, k, mv.region, mv.boundary, mv.mask, 0, 0, mv.i, mv.j});
-            for (const auto& mv : joinMoves(c))
-                emit(applyJoin(d, k, mv),
-                     MoveTag{MoveKind::Join, k, mv.region, 0, 0, mv.b1, mv.b2, mv.i, mv.j});
-        }
-
+        forEachMove(
+            d,
+            [&](Position&& raw, const MoveTag& tag) { appendTrackedChild(out, first, g, d, raw, tag); },
+            /*externals=*/false);
         out += "]}";
         return out;
     } catch (const EncodingError& e) {
-        std::string err = "{\"ok\":false,\"reason\":\"engine-error\",\"message\":";
-        jsonStr(err, e.what());
-        err += "}";
-        return err;
+        return errorJson("engine-error", e.what());
     }
 }
 
@@ -644,9 +590,7 @@ bool prepare(const std::string& enc, Position& p, std::string& canon, int& maxLi
     try {
         p = canonicalize(parsePosition(enc));
     } catch (const EncodingError& e) {
-        err = "{\"ok\":false,\"reason\":\"parse-error\",\"message\":";
-        jsonStr(err, e.what());
-        err += "}";
+        err = errorJson("parse-error", e.what());
         return false;
     }
     canon = serialize(p);
@@ -669,7 +613,7 @@ std::string analyzeJson(const std::string& enc) {
             return sizeError("too-large", canon, maxLives2, nullptr, children ? &*children : nullptr);
         }
         if (maxLives2 > kAutoLives2) {
-            // 13-16 lives: not analyzed automatically. Offer the Calculate buttons; include the
+            // 11-16 lives: not analyzed automatically. Offer the Calculate buttons; include the
             // cheap quick-canon representative plus cheap unvalued children so the browser can
             // show available moves immediately, without waiting on a manual Calculate click.
             const QuickCanonResult qc = quickCanon(p);

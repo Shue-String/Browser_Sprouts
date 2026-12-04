@@ -5,6 +5,7 @@
 #include "graph.hpp"
 #include "position.hpp"
 #include "encoding.hpp"
+#include "specfile.hpp"
 
 #include <iostream>
 #include <string>
@@ -14,11 +15,6 @@
 using namespace stalks;
 
 namespace {
-int specialCountOf(const std::string& enc) {
-    int n = 0;
-    for (char ch : enc) if (ch >= 'a' && ch <= 'j') ++n;
-    return n;
-}
 std::vector<const Node*> reachableMin(const Node* root) {
     std::vector<const Node*> out;
     std::unordered_set<const Node*> seen{root};

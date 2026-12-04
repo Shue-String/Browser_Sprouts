@@ -42,8 +42,6 @@ export interface ParsedMove {
   /** Joint subscript on lo / hi, or null when the endpoint is not a joint. */
   loSub: VertexId | null;
   hiSub: VertexId | null;
-  /** `[]` — split into a parallel-arc lens with no other vertices inside. */
-  parallel: boolean;
   /**
    * Same-side-membrane disambiguator `(m)`:
    *   number       — the `m` vertex id / spot label (already fixed)
@@ -168,13 +166,11 @@ export function parseToken(token: string, index: number): ParsedMove {
   const hiSub = hiM![2] !== undefined ? parseInt(hiM![2], 10) : null;
   const suffix = rest.slice(hiM![0].length);
 
-  let parallel = false;
   let parens: VertexId | { lo: VertexId; hi: VertexId } | 'empty' | null = null;
   let brackets: BracketEntry[] | null = null;
 
   if (suffix.length > 0) {
     if (suffix === '[]') {
-      parallel = true;
       brackets = [];
     } else {
       // Optional (m)/() then a required [...] bracket. m may itself be a
@@ -207,5 +203,5 @@ export function parseToken(token: string, index: number): ParsedMove {
     }
   }
 
-  return { token: core, checkEncoding, lo, hi, loSub, hiSub, parallel, parens, brackets };
+  return { token: core, checkEncoding, lo, hi, loSub, hiSub, parens, brackets };
 }

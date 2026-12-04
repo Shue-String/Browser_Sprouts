@@ -27,11 +27,9 @@ std::set<std::string> reachablePositions(int spots) {
     while (!stack.empty()) {
         const Position p = std::move(stack.back());
         stack.pop_back();
-        for (auto& child : childrenAll(p)) {
-            child.validate();
+        for (auto& child : childrenAll(p))
             if (visited.insert(serialize(child)).second)
                 stack.push_back(std::move(child));
-        }
     }
     return visited;
 }
@@ -72,6 +70,18 @@ Node* GameGraph::find(const std::string& enc) const {
     return it == index_.end() ? nullptr : it->second;
 }
 
+Node* GameGraph::findCanonical(const std::string& enc) const {
+    const auto it = index_.find(enc);
+    return it == index_.end() ? nullptr : it->second;
+}
+
+Node* GameGraph::ensureCanonical(const Position& rep) {
+    Node* n = build(rep);
+    if (!root_)
+        root_ = n;
+    return n;
+}
+
 Node* GameGraph::placeholderFor(const Position& p) {
     const QuickCanonResult r = identityForm(p);
     const std::string enc = serialize(r.rep);
@@ -88,8 +98,8 @@ Node* GameGraph::placeholderFor(const Position& p) {
     return n;
 }
 
-// Memoize the canonicalize+build of a raw child on its raw serialization. build() hand-rolls
-// the move loop (rather than using childrenAll), so the same normalized raw child recurs both
+// Memoize the canonicalize+build of a raw child on its raw serialization. build() takes raw
+// children straight from forEachMove (rather than childrenAll), so the same normalized raw child recurs both
 // within one parent (many moves land on it) and across parents (~11 arrivals per node at
 // 5-spot); without this, canonicalize -- the dominant cost -- runs once per edge instead of
 // once per distinct raw child. serialize is a faithful position identity (build/find already
@@ -182,28 +192,10 @@ Node* GameGraph::build(const Position& canonical) {
             return 0;
         return packMovetypes(specialPointMovetypes(d, edgeTagFromMoveTag(d, tag), raw));
     };
-    for (std::size_t k = 0; k < d.components.size(); ++k) {
-        if (d.components[k].dead)
-            continue;
-        for (const auto& mv : enclosureMoves(d.components[k])) {
-            MoveTag tag{MoveKind::Enclosure, k, mv.region, mv.boundary, mv.mask, 0, 0, mv.i, mv.j};
-            Position raw = applyEnclosure(d, k, mv);
-            const int packed = classify(tag, raw);
-            kids.push_back({resolveChild(raw), tag, packed});
-        }
-        for (const auto& mv : joinMoves(d.components[k])) {
-            MoveTag tag{MoveKind::Join, k, mv.region, 0, 0, mv.b1, mv.b2, mv.i, mv.j};
-            Position raw = applyJoin(d, k, mv);
-            const int packed = classify(tag, raw);
-            kids.push_back({resolveChild(raw), tag, packed});
-        }
-        for (const auto& mv : externalMoves(d.components[k])) {
-            MoveTag tag{MoveKind::External, k, 0, 0, 0, 0, 0, 0, 0, mv};
-            Position raw = applyExternal(d, k, mv);
-            const int packed = classify(tag, raw);
-            kids.push_back({resolveChild(raw), tag, packed});
-        }
-    }
+    forEachMove(d, [&](Position&& raw, const MoveTag& tag) {
+        const int packed = classify(tag, raw);
+        kids.push_back({resolveChild(raw), tag, packed});
+    });
     // Distinct edges only (many moves can land on the same child + offset + movetype). In Quick
     // mode the same node can be reached with two different offsets -- those are genuinely distinct
     // edges (distinct game values) -- and two moves reaching the same (node, offset) with different

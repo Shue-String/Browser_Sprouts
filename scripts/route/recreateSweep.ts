@@ -17,15 +17,14 @@
 import type { GameState } from '../../src/model/types';
 import { createInitialState, cloneState } from '../../src/model/gameState';
 import { applyMove } from '../../src/model/moves';
-import { encodePositionDecompressed } from '../../src/model/encoding';
-import { canon } from '../../src/engine/stalks';
+import { stateCanon } from '../../src/model/encoding';
 import { computeMoveCode, findMoveRegion, findEnclosedSideRegion } from '../../src/model/moveCode';
 import { parseMoveSequence, rawResolvedMove } from '../../src/model/moveCodeParse';
 import { synthesizeMove } from '../../src/model/recreate';
 import { strokeCrossesEdges } from '../../src/model/strokeSynthesis';
 import { allRoutedMoves } from '../../src/model/moveRouter';
 import { recomputeSpotLabels, labelledMoveCode, resolveLabelledMove } from '../../src/model/vertexLabels';
-import { relax } from './routeHarness';
+import { relax, mulberry32 } from './routeHarness';
 import { smoothStep, resampleAllEdges, resetActivityTimer } from '../../src/model/smooth';
 import { tunables } from '../../src/model/tunables';
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -33,8 +32,6 @@ import { serializeGameState } from '../../src/model/saveState';
 import type { HistoryStepInput } from '../../src/model/saveState';
 import type { RotationMatrix } from '../../src/math/sphere';
 const IDENTITY: RotationMatrix = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-function mulberry32(a: number) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-const tc = async (s: GameState) => { const t = encodePositionDecompressed(s).text; return t === '' ? 'N' : canon(t); };
 const kind = (before: GameState, v1: number, v2: number) => v1 !== v2 ? 'join/split' : `self-loop deg${before.vertices.get(v1)!.degree}`;
 const [games, maxSpots, seed] = process.argv.slice(2).map(Number);
 const LBL = !!process.env.LABELS;
@@ -69,7 +66,7 @@ for (let g = 0; g < games; g++) {
     savedTokens.push(labelledMoveCode(before, pick.v1, pick.v2, st));
     tokens.push(LBL ? savedTokens[savedTokens.length - 1] : computeMoveCode(before, pick.v1, pick.v2, st));
     kinds.push(kind(before, pick.v1, pick.v2));
-    canons.push(await tc(st)); states.push(cloneState(st));
+    canons.push(await stateCanon(st)); states.push(cloneState(st));
     relax(st);
   }
   for (const k of kinds) bump(`played ${k}`);
@@ -94,7 +91,7 @@ for (let g = 0; g < games; g++) {
     if (!stroke) { result = `stuck at ${i + 1} (${kinds[i]}) ${tokens[i]}`; break; }
     applyMove(rp, { v1: parsed.lo, v2: parsed.hi, stroke });
     if (rpBefore) rp.spotLabels = recomputeSpotLabels(rpBefore.spotLabels, rpBefore, rp, parsed.lo, parsed.hi);
-    if ((await tc(rp)) !== canons[i]) { if (process.env.SHOW && result === 'faithful') { const show = (n: string, x: GameState) => { console.log('   ' + n); for (const r of x.regions.values()) if (!r.isDead) console.log('     R' + r.id, r.boundaries.map(b => b.entries.filter(e => !x.vertices.get(e.vertexId)?.isPseudo).map(e => e.vertexId).join(' ')).join(' | ')); }; show('recorded', states[i]); show('replay ' + await tc(rp) + ' vs ' + canons[i], rp); } result = `DIVERGED at ${i + 1} (${kinds[i]}) ${tokens[i]}`; break; }
+    if ((await stateCanon(rp)) !== canons[i]) { if (process.env.SHOW && result === 'faithful') { const show = (n: string, x: GameState) => { console.log('   ' + n); for (const r of x.regions.values()) if (!r.isDead) console.log('     R' + r.id, r.boundaries.map(b => b.entries.filter(e => !x.vertices.get(e.vertexId)?.isPseudo).map(e => e.vertexId).join(' ')).join(' | ')); }; show('recorded', states[i]); show('replay ' + await stateCanon(rp) + ' vs ' + canons[i], rp); } result = `DIVERGED at ${i + 1} (${kinds[i]}) ${tokens[i]}`; break; }
     relax(rp);
   }
   bump(result.startsWith('faithful') ? 'faithful' : result.split(' at ')[0] + ' ' + result.match(/\((.*?)\)/)![1]);

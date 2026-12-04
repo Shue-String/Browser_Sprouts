@@ -1,0 +1,13 @@
+# Content digests of the 2..5-spot saves (tools/save_digest.cpp): name mode nodes edges digest.
+# Check an engine build: STALKS_SAVE_MASTERS=<dir> STALKS_SAVE_MASTERS_MAX=5 stalks_tests, then
+#   save_digest --check <this file> <dir>
+# exact lines must never change. quick lines change whenever collectionElements.json does;
+# regenerate them then (these were written 2026-11-15).
+2_spot_master_exact.sprout exact 20 39 950aa7152b4e5fbba1151fde80a73f1b
+2_spot_master_quick.sprout quick 18 36 1fa27ace2adcf90e1fdad83c3de6c8ae
+3_spot_master_exact.sprout exact 151 704 7d53466871001802d65cb12f82bc3112
+3_spot_master_quick.sprout quick 109 537 b38de9fe76190443951d6de913232513
+4_spot_master_exact.sprout exact 1476 13241 69f9fd143cee1bfbce349eb5ed0aa21b
+4_spot_master_quick.sprout quick 893 8964 2c128923a22b112b9fbb9e283374f91b
+5_spot_master_exact.sprout exact 17252 255787 91087c8433c289e4386923fbb34c92e4
+5_spot_master_quick.sprout quick 9319 162706 5662bdda0b255b59a7b035a2f9255b29

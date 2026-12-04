@@ -44,13 +44,6 @@ const full: Record<string, AnalysisOk> = load(FULL_KEY, {});
 const meta: Record<string, LightMeta> = load(META_KEY, {});
 const parents: Record<string, string[]> = load(PARENTS_KEY, {});
 
-// Quick-canon counterpart of `meta`, keyed by quick-canon REPRESENTATIVE encoding rather than
-// structural canon (see stalks/tools/dump_master_meta.cpp) -- in-memory only, never persisted (same
-// rationale as the exact seed below: static, cheap to refetch, would blow the localStorage quota).
-// `nimber` on an entry is the representative's own value (offset 0); callers XOR in a specific
-// position's own quick-canon offset themselves.
-const quickMeta: Record<string, LightMeta> = {};
-
 // Batched write-through: many records fold in during one analysis; flush once on a microtask.
 let dirty = new Set<string>();
 let flushQueued = false;
@@ -104,7 +97,7 @@ function checkMetaConsistency(enc: string, incoming: LightMeta): void {
       );
     }
   }
-  const existingMeta = meta[enc];
+  const existingMeta = meta[enc] ?? exactSeed.entries[enc];
   if (existingMeta && !metaEqual(existingMeta, incoming)) {
     console.warn(
       `[positionCache] MISMATCH for ${enc}: new meta ${fmtMeta(incoming)} vs previously cached ${fmtMeta(existingMeta)}`,
@@ -167,43 +160,28 @@ export function recordEdge(parentCanon: string, childCanon: string): void {
   addParent(childCanon, parentCanon);
 }
 
-// One-time seed from the offline-computed master save dump (see stalks/tools/dump_master_meta.cpp
-// and stalks/saves/master_meta.json) so large positions the masters cover skip on-demand
-// recomputation entirely. Seed entries never overwrite real cache entries, and — being static and
-// cheap to refetch — are kept in-memory only (not written back to localStorage).
-let seedLoaded = false;
-export async function loadMasterSeed(url = '/master_meta.json'): Promise<void> {
-  if (seedLoaded) return;
-  seedLoaded = true;
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return;
-    const seed = (await res.json()) as Record<string, LightMeta>;
-    for (const enc in seed) {
-      if (!(enc in meta)) meta[enc] = seed[enc];
-    }
-  } catch {
-    /* seed unavailable (not built, or offline) — falls back to on-demand analysis as before */
-  }
-}
+// Seeds from the offline-computed master save dumps (stalks/tools/dump_master_meta.cpp ->
+// public/master_meta.json and master_meta_quick.json), so large positions the masters cover skip
+// on-demand recomputation. Each is fetched the first time its store is read (getMeta /
+// getQuickMeta) and kept in its OWN in-memory object, consulted after the real cache: the exact
+// seed alone is ~230,000 entries, far past the localStorage quota, so it must never land in `meta`
+// (which is written back whole on every flush). Until a seed arrives, or if it can't be fetched,
+// lookups just miss and the caller analyses on demand.
+interface Seed { url: string; entries: Record<string, LightMeta>; requested: boolean }
+const exactSeed: Seed = { url: 'master_meta.json', entries: {}, requested: false };
+// Keyed by quick-canon representative encoding rather than structural canon. `nimber` on an entry
+// is the representative's own value (offset 0); callers XOR in a position's own offset themselves.
+const quickSeed: Seed = { url: 'master_meta_quick.json', entries: {}, requested: false };
 
-// As loadMasterSeed, but for the quick-canon meta dump (stalks/tools/dump_master_meta.cpp's second
-// output). Kept separate from `meta`/`seedLoaded` since it's keyed by a different scheme (quick-canon
-// rep, not structural canon) and is only needed once a caller actually asks for quick-canon bounds.
-let quickSeedLoaded = false;
-export async function loadQuickMasterSeed(url = '/master_meta_quick.json'): Promise<void> {
-  if (quickSeedLoaded) return;
-  quickSeedLoaded = true;
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return;
-    const seed = (await res.json()) as Record<string, LightMeta>;
-    for (const enc in seed) {
-      if (!(enc in quickMeta)) quickMeta[enc] = seed[enc];
-    }
-  } catch {
-    /* seed unavailable (not built, or offline) -- quick-canon move bounds just stay unknown */
+function seedEntries(seed: Seed): Record<string, LightMeta> {
+  if (!seed.requested) {
+    seed.requested = true;
+    fetch(seed.url)
+      .then(res => (res.ok ? (res.json() as Promise<Record<string, LightMeta>>) : null))
+      .then(entries => { if (entries) seed.entries = entries; })
+      .catch(() => { /* seed unavailable (not built, or offline) */ });
   }
+  return seed.entries;
 }
 
 export function getFull(canon: string): AnalysisOk | undefined {
@@ -211,11 +189,11 @@ export function getFull(canon: string): AnalysisOk | undefined {
 }
 
 export function getMeta(canon: string): LightMeta | undefined {
-  return meta[canon];
+  return meta[canon] ?? seedEntries(exactSeed)[canon];
 }
 
 export function getQuickMeta(repEnc: string): LightMeta | undefined {
-  return quickMeta[repEnc];
+  return seedEntries(quickSeed)[repEnc];
 }
 
 export function getParents(canon: string): string[] {

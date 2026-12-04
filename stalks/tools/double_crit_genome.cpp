@@ -149,4 +149,11 @@ std::string doubleCritGenomeText(const Position& p, const SpecDB& db, Token tok1
     return head + ",[" + strSetText(g.Tp) + "])";
 }
 
+std::set<stalks::Token> distinctSpecialTokens(const std::string& s) {
+    std::set<stalks::Token> out;
+    for (char ch : s)
+        if (ch >= 'a' && ch <= 'j') out.insert(stalks::charToken(ch));
+    return out;
+}
+
 }  // namespace stalks_tools

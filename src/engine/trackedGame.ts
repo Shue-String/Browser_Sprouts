@@ -25,7 +25,6 @@ import {
 } from './stalks';
 import {
   seedFreshGame,
-  seedFromGeometry,
   carryForward,
   tokenLocsForVertex,
   regionBoundaryCount,
@@ -215,29 +214,6 @@ export class TrackedGame {
   /** Any subsequent-move context (undo, load, external mutation) invalidates the forward map. */
   markDesynced(): void {
     this.desynced = true;
-  }
-
-  /**
-   * Catch-D for LOAD: reseed the map from whatever geometry a loaded save restored, instead of
-   * giving up with `markDesynced()`. Unlike undo's `resyncTrackedFromHistory` (main.ts), this does
-   * NOT replay move history — a loaded save only has final geometry, no intermediate per-move states
-   * — it seeds fresh from that final geometry via `seedFromGeometry` (occurrenceMap.ts), the same
-   * engine-canonicalize-and-trace pipeline the Position Browser's hover-over row already uses. A
-   * subsequent real move carries forward from this seed exactly as it would from a fresh game.
-   * Returns true and un-desyncs on success; on failure (module not loaded / canonicalization
-   * error) marks desynced and returns false, same fallback shape as the fresh-game path elsewhere.
-   */
-  seedFromState(state: GameState): boolean {
-    this.alloc = new OccIdAllocator();
-    const map = seedFromGeometry(state, this.alloc);
-    if (map === null) {
-      this.map = null;
-      this.desynced = true;
-      return false;
-    }
-    this.map = map;
-    this.desynced = false;
-    return true;
   }
 
   /**

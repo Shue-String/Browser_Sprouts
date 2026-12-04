@@ -21,6 +21,7 @@
 #include "position.hpp"
 #include "specfile.hpp"
 #include "tokens.hpp"
+#include "tool_util.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -33,26 +34,10 @@
 #include <vector>
 
 using namespace stalks;
+using stalks_tools::csvQuote;
 using namespace stalks_tools;
 
 namespace {
-
-std::string csvQuote(const std::string& s) {
-    std::string out = "\"";
-    for (char c : s) {
-        if (c == '"') out += "\"\"";
-        else out += c;
-    }
-    out += "\"";
-    return out;
-}
-
-std::set<Token> distinctSpecialTokens(const std::string& s) {
-    std::set<Token> out;
-    for (char ch : s)
-        if (ch >= 'a' && ch <= 'j') out.insert(charToken(ch));
-    return out;
-}
 
 }  // namespace
 

@@ -146,4 +146,7 @@ std::size_t saveSpecNodes(GameGraph::Mode mode, const std::vector<SpecNode>& nod
 std::size_t saveSpecNodesToFile(GameGraph::Mode mode, const std::vector<SpecNode>& nodes,
                                  const std::string& path);
 
+// Count of special-point tokens in an encoding (each serializes as one lowercase 'a'-'j' char).
+int specialCountOf(const std::string& enc);
+
 } // namespace stalks

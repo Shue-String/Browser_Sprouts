@@ -228,6 +228,13 @@ int Position::leftSideLives2() const {
     return total;
 }
 
+int maxSubLives2(const Position& p) {
+    int m = 0;
+    for (const auto& comp : p.components)
+        m = std::max(m, comp.lives2());
+    return m;
+}
+
 void Position::validate() const {
     if (components.empty())
         throw EncodingError("position has no components");

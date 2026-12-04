@@ -44,12 +44,6 @@ namespace {
 
 constexpr int kMaxLives2 = 32;  // 16 lives -- same gate as genome_for_reps / analyze.cpp
 
-int maxSubLives2(const Position& p) {
-    int m = 0;
-    for (const auto& comp : p.components) m = std::max(m, comp.lives2());
-    return m;
-}
-
 std::string intSetText(const json::Value& arr, const std::string& where) {
     const std::vector<int> values = json::intArray(arr, where);
     std::string out;

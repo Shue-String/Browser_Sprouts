@@ -1,5 +1,6 @@
 // Genomes window: a sortable, filterable table of every collection/offset group (see
 // src/model/genomeCensus.ts for what each column means).
+import { escapeHtml } from './html';
 import { genomeCensus, genomeElementRows, type GenomeCensusRow } from '../model/genomeCensus';
 import { csvBlob, pickSaveTarget } from './saveFile';
 
@@ -37,7 +38,6 @@ function cmp(a: GenomeCensusRow, b: GenomeCensusRow): number {
   return x === y ? byName(a, b) : (x < y ? -1 : 1) * sort.dir;
 }
 
-const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const num = (v: number | null) => `<td class="num${v ? '' : ' genomes-zero'}">${v ?? '—'}</td>`;
 
 function render(): void {
@@ -52,16 +52,16 @@ function render(): void {
 
   (document.getElementById('genomes-head') as HTMLTableRowElement).innerHTML = COLS.map(c => {
     const arrow = sort.k === c.k ? (sort.dir > 0 ? ' ▲' : ' ▼') : '';
-    return `<th class="${c.num ? 'num' : ''}"${c.title ? ` title="${esc(c.title)}"` : ''}><button data-k="${c.k}">${c.label}${arrow}</button></th>`;
+    return `<th class="${c.num ? 'num' : ''}"${c.title ? ` title="${escapeHtml(c.title)}"` : ''}><button data-k="${c.k}">${c.label}${arrow}</button></th>`;
   }).join('');
 
   (document.getElementById('genomes-body') as HTMLTableSectionElement).innerHTML = rows.map(r => {
     const off = r.offset ? `<span class="genomes-off">⊕${r.offset}</span>` : '';
-    const genome = r.genome ? esc(r.genome) : '<span class="genomes-zero">none (double-crit)</span>';
+    const genome = r.genome ? escapeHtml(r.genome) : '<span class="genomes-zero">none (double-crit)</span>';
     return `<tr class="${r.offset ? 'genomes-offset-row' : ''}">` +
-      `<td class="genomes-name">${esc(r.name)}${off}</td>` +
+      `<td class="genomes-name">${escapeHtml(r.name)}${off}</td>` +
       `<td class="genomes-genome">${genome}</td>` +
-      `<td class="genomes-mono">${esc(r.rep)}</td>` +
+      `<td class="genomes-mono">${escapeHtml(r.rep)}</td>` +
       `<td class="num">${r.offset}</td><td class="num">${r.count}</td>` +
       num(r.lo) + num(r.hi) + num(r.tHolders) + num(r.tElements) + '</tr>';
   }).join('');

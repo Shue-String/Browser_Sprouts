@@ -31,9 +31,6 @@ export interface SubregionHighlight {
   regionId: number;
   /** Index into region.boundaries of the outer (enclosing) loop — only this is used for clipping. */
   outerBoundaryIdx: number;
-  /** The two move endpoints — their Voronoi cells get blue arcs to each corner. */
-  originV1?: number;
-  originV2?: number;
 }
 
 // Visual constants
@@ -353,6 +350,21 @@ export class Renderer {
     return project(rotated, this.diskRadius, this.cx, this.cy);
   }
 
+  /** Stroke a canvas polyline in the current line style (nothing for fewer than two points). */
+  private strokePath(pts: CanvasPoint[]): void {
+    if (pts.length < 2) return;
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].px, pts[0].py);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].px, pts[i].py);
+    ctx.stroke();
+  }
+
+  /** Stroke a curve on the sphere the way edges are drawn: projected adaptively, Chaikin-smoothed. */
+  private strokeCurve(points: SpherePoint[], camera: RotationMatrix): void {
+    this.strokePath(chaikin(this.projectAdaptive(points, camera), 3));
+  }
+
   render(state: GameState, camera: RotationMatrix, opts: RenderOptions = {}): void {
     const ctx  = this.ctx;
     const gray = opts.grayedVertexIds ?? new Set<number>();
@@ -379,7 +391,7 @@ export class Renderer {
     ctx.strokeStyle = DISK_BORDER_COLOR;
     ctx.lineWidth   = 1.5;
     ctx.beginPath();
-    if (this.projection === 'lambert') {
+    if (isLambert) {
       ctx.arc(this.cx, this.cy, this.diskRadius, 0, Math.PI * 2);
     } else {
       // Squircle boundary: sample the sphere's north-pole limit from all directions.
@@ -440,13 +452,7 @@ export class Renderer {
       if (e.v1 !== e.v2) continue;
       rendered.add(e.id);
       if (e.points.length < 2) continue;
-      const projected = this.projectAdaptive(e.points, camera);
-      const smoothed  = chaikin(projected, 3);
-      if (smoothed.length < 2) continue;
-      ctx.beginPath();
-      ctx.moveTo(smoothed[0].px, smoothed[0].py);
-      for (let i = 1; i < smoothed.length; i++) ctx.lineTo(smoothed[i].px, smoothed[i].py);
-      ctx.stroke();
+      this.strokeCurve(e.points, camera);
     }
 
     for (const startEdge of state.edges.values()) {
@@ -474,14 +480,7 @@ export class Renderer {
         cur = next;
       }
 
-      if (chainPoints.length < 2) continue;
-      const projected = this.projectAdaptive(chainPoints, camera);
-      const smoothed  = chaikin(projected, 3);
-      if (smoothed.length < 1) continue;
-      ctx.beginPath();
-      ctx.moveTo(smoothed[0].px, smoothed[0].py);
-      for (let i = 1; i < smoothed.length; i++) ctx.lineTo(smoothed[i].px, smoothed[i].py);
-      ctx.stroke();
+      if (chainPoints.length >= 2) this.strokeCurve(chainPoints, camera);
     }
 
     // --- Boundary traversal arrows (debug) ---
@@ -492,17 +491,11 @@ export class Renderer {
 
     // --- Edge being drawn in (an automatic move) ---
     if (opts.drawingEdge && opts.drawingEdge.length >= 2) {
-      const smoothed = chaikin(this.projectAdaptive(opts.drawingEdge, camera), 3);
-      if (smoothed.length >= 2) {
-        ctx.strokeStyle = EDGE_COLOR;
-        ctx.lineWidth   = EDGE_LINE_WIDTH;
-        ctx.lineCap     = 'round';
-        ctx.lineJoin    = 'round';
-        ctx.beginPath();
-        ctx.moveTo(smoothed[0].px, smoothed[0].py);
-        for (let i = 1; i < smoothed.length; i++) ctx.lineTo(smoothed[i].px, smoothed[i].py);
-        ctx.stroke();
-      }
+      ctx.strokeStyle = EDGE_COLOR;
+      ctx.lineWidth   = EDGE_LINE_WIDTH;
+      ctx.lineCap     = 'round';
+      ctx.lineJoin    = 'round';
+      this.strokeCurve(opts.drawingEdge, camera);
     }
 
     // --- Active stroke ---
@@ -510,12 +503,7 @@ export class Renderer {
       ctx.strokeStyle = '#555555';
       ctx.lineWidth   = EDGE_LINE_WIDTH;
       ctx.setLineDash([5, 4]);
-      ctx.beginPath();
-      ctx.moveTo(opts.activeStroke[0].px, opts.activeStroke[0].py);
-      for (let i = 1; i < opts.activeStroke.length; i++) {
-        ctx.lineTo(opts.activeStroke[i].px, opts.activeStroke[i].py);
-      }
-      ctx.stroke();
+      this.strokePath(opts.activeStroke);
       ctx.setLineDash([]);
     }
 
@@ -691,27 +679,20 @@ export class Renderer {
 
     // --- Candidate arc preview (all candidates, legal=orange illegal=red) ---
     if (opts.candidatePreviewStrokes && opts.candidatePreviewStrokes.length > 0) {
-      const ctx = this.ctx;
       ctx.save();
       ctx.lineWidth = 2;
       ctx.setLineDash([7, 5]);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       for (const { stroke, legal } of opts.candidatePreviewStrokes) {
-        if (stroke.length < 2) continue;
-        const pts = stroke.map(p => this.toCanvas(p, camera));
         ctx.strokeStyle = legal ? 'rgba(255, 150, 0, 0.75)' : 'rgba(200, 30, 30, 0.45)';
-        ctx.beginPath();
-        ctx.moveTo(pts[0].px, pts[0].py);
-        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].px, pts[i].py);
-        ctx.stroke();
+        this.strokePath(stroke.map(p => this.toCanvas(p, camera)));
       }
       ctx.restore();
     }
 
     // --- Proposed arc (blue hint for manual-draw prompts) ---
     if (opts.proposedArc && opts.proposedArc.length >= 2) {
-      const ctx = this.ctx;
       ctx.save();
       ctx.strokeStyle = 'rgba(40, 120, 255, 0.80)';
       ctx.lineWidth = 2.5;
@@ -735,7 +716,6 @@ export class Renderer {
 
     // --- Splice angle debug (new stroke's departure angle vs. its ring neighbors) ---
     if (opts.spliceAngleDebug && opts.spliceAngleDebug.length > 0) {
-      const ctx = this.ctx;
       const RAY_DIST = 0.22; // radians along the great circle
       for (const entry of opts.spliceAngleDebug) {
         const v = state.vertices.get(entry.vertexId);
@@ -769,7 +749,6 @@ export class Renderer {
 
     // --- Enclosure coverage (dense sphere sample, light-colored, no ring) ---
     if (opts.enclosureCoverage && opts.enclosureCoverage.length > 0) {
-      const ctx = this.ctx;
       ctx.save();
       for (const { pos, side } of opts.enclosureCoverage) {
         const pt = this.toCanvas(pos, camera);
@@ -783,7 +762,6 @@ export class Renderer {
 
     // --- Enclosure side coloring (which vertices fell on which side of a split) ---
     if (opts.enclosureSideColors && opts.enclosureSideColors.size > 0) {
-      const ctx = this.ctx;
       for (const [vid, color] of opts.enclosureSideColors) {
         const v = state.vertices.get(vid);
         if (!v || v.isPseudo) continue;
@@ -800,41 +778,30 @@ export class Renderer {
 
     // --- Raw (unsmoothed) move plan, under the preview arc ---
     if (opts.movePreviewRawArc && opts.movePreviewRawArc.length >= 2) {
-      const ctx = this.ctx;
       ctx.save();
       ctx.strokeStyle = 'rgba(245, 140, 20, 0.95)';
       ctx.lineWidth = 2.5;
       ctx.setLineDash([3, 4]);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      const pts = opts.movePreviewRawArc.map(p => this.toCanvas(p, camera));
-      ctx.beginPath();
-      ctx.moveTo(pts[0].px, pts[0].py);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].px, pts[i].py);
-      ctx.stroke();
+      this.strokePath(opts.movePreviewRawArc.map(p => this.toCanvas(p, camera)));
       ctx.restore();
     }
 
     // --- Move preview arc (Position Browser hover/lock) ---
     if (opts.movePreviewArc && opts.movePreviewArc.length >= 2) {
-      const ctx = this.ctx;
       ctx.save();
       ctx.strokeStyle = 'rgba(190, 60, 230, 0.85)';
       ctx.lineWidth = 2.5;
       ctx.setLineDash([7, 5]);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      const pts = opts.movePreviewArc.map(p => this.toCanvas(p, camera));
-      ctx.beginPath();
-      ctx.moveTo(pts[0].px, pts[0].py);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].px, pts[i].py);
-      ctx.stroke();
+      this.strokePath(opts.movePreviewArc.map(p => this.toCanvas(p, camera)));
       ctx.restore();
     }
 
     // --- Move preview fail rings (Position Browser: target known, no path found) ---
     if (opts.movePreviewFailRing && opts.movePreviewFailRing.length > 0) {
-      const ctx = this.ctx;
       ctx.save();
       ctx.strokeStyle = 'rgba(220, 30, 30, 0.85)';
       ctx.lineWidth = 2.5;

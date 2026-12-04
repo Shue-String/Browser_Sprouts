@@ -21,6 +21,10 @@ namespace stalks_tools {
 // need genome_defs.hpp just for this one value.
 int maxFoldDepth();
 
+// Comma-joined values with no wrapping braces/brackets, for embedding inside a set or array
+// literal.
+std::string setStrBare(const std::set<int>& s);
+
 // The (R, D, {L}, {Z}) genome of a single-alpha position, per the engine's own movetype
 // classification (moves.hpp's specialPointMovetypes; movetype 1->R, 2->D, 3->L, 4->Z, 5->T --
 // see collect_alpha_genetics.cpp's top-of-file doc comment for the full mapping). T itself is not

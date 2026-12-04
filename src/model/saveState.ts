@@ -16,7 +16,7 @@
  */
 
 import type { GameState, VertexId, EdgeId } from './types';
-import { VertexType, VertexVisualState } from './types';
+import { VertexVisualState } from './types';
 import type { SpherePoint, RotationMatrix } from '../math/sphere';
 import type { ParsedMove } from './moveCodeParse';
 import { parseToken } from './moveCodeParse';
@@ -95,8 +95,7 @@ function deserializeBoard(board: SavedBoard): GameState {
     vertices.set(v.id, {
       id: v.id,
       pos: { ...v.pos },
-      // Placeholders -- overwritten by recomputeRegions()'s degree/classification pass.
-      type: VertexType.Spot,
+      // Placeholders -- overwritten by recomputeRegions()'s degree pass.
       degree: 0,
       visual: VertexVisualState.Active,
       isMidpoint: v.isMidpoint,

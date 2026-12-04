@@ -64,4 +64,7 @@ DoubleCritGenome classifyDoubleCritGenome(const stalks::Position& p, const stalk
 std::string doubleCritGenomeText(const stalks::Position& p, const stalks::SpecDB& db,
                                   stalks::Token tok1, stalks::Token tok2, int depth = 0);
 
+// The distinct special-point tokens named in a candidate's text (lowercase 'a'-'j').
+std::set<stalks::Token> distinctSpecialTokens(const std::string& s);
+
 }  // namespace stalks_tools

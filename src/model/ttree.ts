@@ -50,23 +50,7 @@ import {
   registryIndexReady,
   resolvedFoldName,
 } from './collectAlpha';
-import genomeDbJson from '../data/collectAlphaGenomes.json';
 import tokenLifeJson from '../data/token_life.generated.json';
-
-// Deliberately just `lives` -- the ONLY field of the snapshot's byEnc entries this module reads
-// (see livesOf). That field is a pure function of a position's own structure, with no dependency
-// on the corpus's move-discovery completeness (unlike a hit's other fields -- R/D/L/Z/T --
-// see this file's own doc comment), so it carries none of the staleness risk that made genome data
-// unsafe to trust from here. Typing only what's read keeps that "never trust genome fields from
-// this snapshot" invariant visible in the type itself, not just in this comment.
-interface ByEncHit {
-  lives: number;
-}
-interface GenomeDbJson {
-  genomes: Record<string, unknown>;
-  byEnc: Record<string, ByEncHit>;
-}
-const BY_ENC = (genomeDbJson as unknown as GenomeDbJson).byEnc;
 
 /** Per-token life value: generated from tokens.hpp's leftSideLives2() (halved -- see that
  * function's own doc comment: "used exclusively for left-side life counts", exactly this feature's
@@ -100,12 +84,13 @@ export function adjustedLivesOf(fullEnc: string): number {
   return total - (subpositions - 1);
 }
 
-/** Resolves `enc` to its fully-compressed form (see adjustedLivesOf) and sums its token lives.
- * Falls back to treating `enc` itself as already-compressed if the engine call fails for any
- * reason (better an approximate row than a thrown error). */
-async function adjustedLivesOfEnc(enc: string): Promise<number> {
-  const full = await canonFull(enc);
-  return adjustedLivesOf(full || enc);
+/** A position's left-side lives: the plain sum of `fullEnc`'s token life-values (the engine's
+ * leftSideLives2() / 2), i.e. adjustedLivesOf without the per-subposition deduction. `fullEnc` must
+ * be canonFull's output, as for adjustedLivesOf. This is the number the bundled genome snapshot
+ * used to supply (checked equal on all 15,891 of its positions); it is NOT analyze()'s `lives`,
+ * which counts a DisaPoint / Split point differently. */
+export function leftSideLivesOf(fullEnc: string): number {
+  return Math.floor(adjustedLivesOf(fullEnc) + (fullEnc.split('+').length - 1));
 }
 
 /** Own, independent genome cache -- deliberately NOT collect.ts's `lookupGenome` (see this
@@ -182,13 +167,6 @@ const cacheResolveChild: ResolveChild = (enc, embedded) => {
   if (embedded && isFullGenome(embedded)) return embedded;
   return genomeCache.get(enc) ?? undefined;
 };
-
-async function livesOf(enc: string): Promise<number> {
-  const hit = BY_ENC[enc];
-  if (hit) return hit.lives;
-  const res = await analyze(enc);
-  return res.ok ? res.lives ?? 0 : 0;
-}
 
 export type TTreeEdgeKind = 'required' | 'bypass' | 'extra';
 
@@ -312,8 +290,11 @@ async function buildSingleTTree(rootEncRaw: string): Promise<TTreeResult> {
     if (existing) return existing;
     const genome = await warmCache(enc, embedded);
     if (!genome || !isFullGenome(genome)) return null;
-    const lives = await livesOf(enc);
-    const adjustedLives = await adjustedLivesOfEnc(enc);
+    // Both life counts read the fully-compressed form; if the engine call fails, `enc` itself
+    // stands in (better an approximate row than a thrown error).
+    const full = (await canonFull(enc)) || enc;
+    const lives = leftSideLivesOf(full);
+    const adjustedLives = adjustedLivesOf(full);
     const name = resolvedFoldName(genome, cacheResolveChild);
     const node: TTreeNode = {
       id: enc,

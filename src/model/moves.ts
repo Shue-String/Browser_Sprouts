@@ -14,7 +14,7 @@
  */
 
 import type { GameState, VertexId, EdgeId, RegionId, Edge, BoundaryEntry } from './types';
-import { VertexType, VertexVisualState } from './types';
+import { VertexVisualState } from './types';
 import type { SpherePoint, CanvasPoint } from '../math/sphere';
 
 /** Does this (non-pseudo-half) entry walk its edge v1→v2? */
@@ -42,7 +42,7 @@ import { normalize, dot, cross, tangentFrame, fibonacciSphere, sphereAngle } fro
 import { signedArea } from '../math/intersect';
 import { UnionFind } from '../math/unionFind';
 import { allocVertexId, allocEdgeId } from './gameState';
-import { beginTrace, trace, snapshotRegions, recordMove } from '../debug/moveLog';
+import { beginTrace, trace, isTracing, snapshotRegions, recordMove } from '../debug/moveLog';
 import { canonicalEncoding } from './encoding';
 
 export interface MoveInput {
@@ -56,11 +56,16 @@ export interface MoveInput {
 // Public entry point
 // ---------------------------------------------------------------------------
 
-export function applyMove(state: GameState, move: MoveInput): void {
+/**
+ * Apply a move to `state`. `record` adds it to the debug move log (src/debug/moveLog.ts) — for
+ * moves committed to the live game only. Trial moves on a cloned board (stroke verification, replays)
+ * leave it off: there are hundreds per position, and each log entry keeps a snapshot of the graph.
+ */
+export function applyMove(state: GameState, move: MoveInput, record = false): void {
   const { v1, v2, stroke } = move;
 
-  beginTrace();
-  const before = snapshotRegions(state);
+  const before = record ? snapshotRegions(state) : null;
+  if (record) beginTrace();
 
   // --- Place new vertex at arc-length midpoint of stroke ---
   const midIdx = strokeMidIndex(stroke);
@@ -70,7 +75,6 @@ export function applyMove(state: GameState, move: MoveInput): void {
   state.vertices.set(newVid, {
     id:        newVid,
     pos:       midPos,
-    type:      VertexType.Membrane,
     degree:    2,
     visual:    VertexVisualState.Active,
     isMidpoint: true,
@@ -93,7 +97,7 @@ export function applyMove(state: GameState, move: MoveInput): void {
 
   state.moveCount++;
 
-  recordMove(state, { v1, v2, isLoop: v1 === v2 }, 'recompute', before, canonicalEncoding(state));
+  if (before) recordMove(state, { v1, v2, isLoop: v1 === v2 }, 'recompute', before, canonicalEncoding(state));
 }
 
 /** Index of the stroke sample nearest its arc-length midpoint — where applyMove puts the new spot. */
@@ -133,8 +137,7 @@ interface Dart {
 interface Cycle {
   darts: number[];
   comp: number;          // connected-component id of the cycle's vertices
-  poly: CanvasPoint[];   // projected boundary polygon (2D tie-break area only — never used for containment)
-  area: number;          // |signed area| of poly
+  area: number;          // |signed area| of the projected boundary polygon (2D tie-break only — never used for containment)
   leftInside: boolean;   // is the face (LEFT of the walk) the side without the projection pole?
   entries: BoundaryEntry[]; // this cycle's boundary entries (same as entriesFromDarts(darts, ...))
   loop3: SpherePoint[];     // the cycle's raw 3D boundary loop, in walk direction (loopFromDarts)
@@ -546,7 +549,7 @@ export function recomputeRegions(
     for (const e of parallelEdges) {
       if (e.points.length < 3) continue;
       const midIdx = Math.floor(e.points.length / 2);
-      const pv = { id: nextPseudoId--, pos: e.points[midIdx], type: VertexType.Dead,
+      const pv = { id: nextPseudoId--, pos: e.points[midIdx],
                    degree: 0, visual: VertexVisualState.Saturated, isPseudo: true, pseudoEdgeId: e.id };
       state.vertices.set(pv.id, pv);
       pseudoOfEdge.set(e.id, pv.id);
@@ -619,7 +622,7 @@ export function recomputeRegions(
   // DEBUG: dump per-vertex angle order + flag near-tied angles (candidate cause
   // of nondeterministic face-tracing when two darts at a vertex sort unstably).
   const ANGLE_TIE_EPS = 1e-3;
-  for (const [vid, list] of outByVertex.entries()) {
+  for (const [vid, list] of isTracing() ? outByVertex.entries() : []) {
     if (list.length < 2) continue;
     const parts = list.map(di => `d${di}->${darts[di].head}@${darts[di].angle.toFixed(6)}`);
     trace(`angles v${vid}: ${parts.join('  ')}`);
@@ -676,7 +679,6 @@ export function recomputeRegions(
       cur = nextDart(cur);
     } while (cur !== s && !visited.has(cur));
 
-    const poly = polyFromDarts(seq, darts, proj, pseudoIds);
     const entries = entriesFromDarts(seq, darts, pseudoIds);
     const loop3 = loopFromDarts(seq, darts);
     // Bounded (in the safe projection) ⇔ the face — the LEFT side of the walk — is the side
@@ -684,7 +686,7 @@ export function recomputeRegions(
     // exact for a cycle of any size; the old 2D probe vote (fixed ~3px probes) misread loops
     // that project to a few pixels, e.g. a small self-loop at a pendant tip.
     const leftInside = loop3.length >= 2 ? !loopsNearestFeature([loop3], pole).inside : true;
-    cycles.push({ darts: seq, comp: comps.find(darts[s].origin), poly, area: Math.abs(signedArea(poly)), leftInside, entries, loop3, repPoint: realVertexPos(seq) });
+    cycles.push({ darts: seq, comp: comps.find(darts[s].origin), area: Math.abs(signedArea(polyFromDarts(seq, darts, proj, pseudoIds))), leftInside, entries, loop3, repPoint: realVertexPos(seq) });
   }
 
   // --- Classify each cycle as a bounded face vs its component's exterior cycle.
@@ -841,7 +843,7 @@ export function recomputeRegions(
   state.subpositions = buildSubpositions(state, degree);
 
   // --- Vertex types/visual from final degrees. ---
-  for (const v of state.vertices.values()) classifyVertexByDegree(state, v.id);
+  for (const v of state.vertices.values()) v.visual = v.degree >= 3 ? VertexVisualState.Saturated : VertexVisualState.Active;
 
   trace(`recompute: ${state.regions.size} regions, ${state.subpositions.length} subpositions, ${cycles.length} face cycles`);
 }
@@ -1020,19 +1022,4 @@ function buildSubpositions(state: GameState, degree: Map<VertexId, number>): { r
     if (g) g.push(id); else groups.set(root, [id]);
   }
   return [...groups.values()].map(regionIds => ({ regionIds }));
-}
-
-// ---------------------------------------------------------------------------
-// Vertex classification
-// classifyVertexByDegree: fast degree-only cache update, called after every recompute.
-// classifyVertexFull (encoding.ts): authoritative region-aware classification, used for encoding.
-// ---------------------------------------------------------------------------
-
-function classifyVertexByDegree(state: GameState, vid: VertexId): void {
-  const v = state.vertices.get(vid);
-  if (!v) return;
-  if (v.degree === 0)      { v.type = VertexType.Spot;      v.visual = VertexVisualState.Active; }
-  else if (v.degree === 1) { v.type = VertexType.Appendage; v.visual = VertexVisualState.Active; }
-  else if (v.degree === 2) { v.type = VertexType.Membrane;  v.visual = VertexVisualState.Active; }
-  else                     { v.type = VertexType.Dead;      v.visual = VertexVisualState.Saturated; }
 }

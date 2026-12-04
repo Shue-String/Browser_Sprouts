@@ -431,13 +431,13 @@ const GENOME_QUERY_RE =
  * identical to the shape then called "S_11" (now "S_5") by mistake. Separately, the shapes then
  * called "S_13" and "S_16" (now "S_4" and "S_23") were noted as having no collectionsRoster.json
  * entry of their own at the time (caught by crit-cell congruity instead) -- that claim no longer
- * holds for either shape's current label (both are in the roster today, see ROSTER_TO_FOLDER_NAME),
+ * holds for either shape's current label (both are in the roster today),
  * so treat it as historical only, not a live invariant to preserve.
  *
  * Renamed 2026-08-28, in sequence: the shape originally called "C_3" is now "S_2" (repurposing the
  * label the roster's real S_1-Pairing-Theorem-sibling group had already vacated -- see
- * ROSTER_TO_FOLDER_NAME below); then the shape originally called "C_4" took over the now-vacant
- * "C_3" label. Both renames needed a matching ROSTER_TO_FOLDER_NAME entry (the roster's own
+ * a roster-to-folder alias table, since removed); then the shape originally called "C_4" took over the now-vacant
+ * "C_3" label. Both renames needed a matching entry in that alias table (the roster's own
  * collections.cpp-authored names don't rename themselves), and the C_4->C_3 step also needed
  * updating LEGACY_FOLD_KEYS' second entry, whose "key" string embeds the T-child's folded NAME.
  *
@@ -450,7 +450,7 @@ const GENOME_QUERY_RE =
  * labels S_6, S_7, S_11, S_13, S_15, S_16, S_19 (plus never-used S_24) were immediately reassigned
  * to 8 BRAND NEW families, each verified against the live engine (not hand-derived) before being
  * added: their genome and T-children matched the user's own table exactly. See
- * ROSTER_TO_FOLDER_NAME's own doc comment for the (large) roster-aliasing fallout this required.
+ * the (large) roster-aliasing fallout this required, long since unwound.
  *
  * Renamed AGAIN 2026-08-28, immediately after: the roster's two double-crit collections (no
  * GENOME_DEFS entry of their own -- see this comment's opening paragraph) moved from their roster-
@@ -562,26 +562,6 @@ export interface NamedFamily {
   shift: number;
 }
 
-/** Old names kept working for backward-compatible search-bar typing (e.g. "S_12" for what's
- * displayed everywhere else as "S_9⊕1"). Values are the CANONICAL (derivable) shorthand
- * text, i.e. what the alias expands to one more step. "S_2" USED to alias to "S_1+1" here, back
- * when "S_2" was only the roster's name for S_1's Pairing-Theorem sibling -- removed 2026-08-28
- * when "S_2" was repurposed as the former "C_3"'s own plain name (see GENOME_DEFS above): "S_2"
- * now has a real GENOME_DEFS entry of its own, so it must resolve directly via
- * REGISTRY.byShorthand below, not get intercepted here first.
- *
- * "S_12" USED to alias to "S_9+1" here (changed from "S_6+1" earlier the same day, when the
- * 15-family cascade moved that shape's own label from "S_6" to "S_9") -- removed entirely
- * 2026-08-29, for the SAME reason "S_2" was removed above: collections.cpp's own roster was
- * renamed to match genomeDefs.json directly that day (see ROSTER_TO_FOLDER_NAME's own doc
- * comment), and "S_12" is now itself a real GENOME_DEFS family (the shape formerly called "S_7"),
- * so leaving this alias in place would have silently intercepted a search for the CURRENT S_12 and
- * redirected it to the unrelated "S_9+1" shape instead -- exactly the collision class
- * ROSTER_TO_FOLDER_NAME's own doc comment warns about, just on the search-bar side. Empty for now;
- * add an entry here again only for a genuinely retired name with no current real meaning (the
- * original "S_2"/"S_1+1" story before it got repurposed, not this one). */
-const LEGACY_SEARCH_ALIASES: Record<string, string> = {};
-
 interface GenomeRegistry {
   /** Fold-matching table: exact plain-text (with folded T-child NAMES, not nested tuples) -> name.
    * Source for GENOME_NAMES (after withCompactKeys). */
@@ -656,8 +636,7 @@ const REGISTRY = buildRegistry();
  * portion is never included -- GENOME_QUERY_RE above never parses it either (see its own comment),
  * so there was never anything for a caller to gain from a longer string here. */
 export function expandGenomeShorthand(input: string): string {
-  const trimmed = input.trim();
-  const canonical = LEGACY_SEARCH_ALIASES[trimmed] ?? trimmed;
+  const canonical = input.trim();
   const g = REGISTRY.byShorthand[canonical];
   return g ? fourGeneKeyOf(g) : input;
 }
@@ -671,8 +650,7 @@ export function expandGenomeShorthand(input: string): string {
  * happened to register first -- not necessarily the one actually typed. Called BEFORE expansion, on
  * the user's own raw input, so it can return the exact name unambiguously. */
 export function nameForShorthand(input: string): string | undefined {
-  const trimmed = input.trim();
-  const canonical = LEGACY_SEARCH_ALIASES[trimmed] ?? trimmed;
+  const canonical = input.trim();
   return REGISTRY.shorthandNames[canonical];
 }
 
@@ -699,6 +677,8 @@ export interface CollectionRosterEntry {
   elements: string[];
   unhandled: string[];
   rep: string;
+  /** The rep's own JSON `repMinSpots` (offset-0 group only; null when unknown, i.e. not found by the scanned spot count). */
+  repMinSpots: number | null;
   /** Each element's and unhandled member's JSON `minSpots` (null when unknown), by encoding. */
   minSpots: ReadonlyMap<string, number | null>;
 }
@@ -707,6 +687,7 @@ interface CollectionElementsFile {
   collections: {
     name: string;
     rep: string;
+    repMinSpots?: number | null;
     offsets: ({ offset: number } & Partial<Record<RosterSection, { elements: { encoding: string; minSpots?: number | null }[] }>>)[];
   }[];
 }
@@ -718,6 +699,7 @@ export const COLLECTION_ROSTERS: CollectionRosterEntry[] = (collectionElementsJs
     elements: (['single', 'double', 'multi'] as const).flatMap(s => o[s]?.elements.map(e => e.encoding) ?? []),
     unhandled: o.unhandled?.elements.map(e => e.encoding) ?? [],
     rep: o.offset === 0 ? c.rep : '',
+    repMinSpots: o.offset === 0 ? c.repMinSpots ?? null : null,
     minSpots: new Map(
       (['single', 'double', 'multi', 'unhandled'] as const).flatMap(s =>
         o[s]?.elements.map(e => [e.encoding, e.minSpots ?? null] as const) ?? []),
@@ -812,31 +794,6 @@ export function sumDecompositionFoldName(g: { quickAlphaEnc?: string; quickAlpha
   return registryIndexSnapshot.get(g.quickAlphaEnc)?.get(g.quickAlphaOffset);
 }
 
-/** Roster name (as authored in stalks/src/collections.cpp -- "S_1", "S_2", "S_3", "S_4", ...) ->
- * the Collect pane's own folder name for the SAME collection, for cases where they differ.
- *
- * EMPTIED 2026-08-29: collections.cpp's own roster names were renamed directly (in one pass, same
- * session) to match genomeDefs.json's current scheme, so every roster name IS its own correct
- * folder name now -- no bridging needed. This table held up to 22 entries through 2026-08-25/28's
- * four renames, each requiring the roster's OLD name mapped to the shape's NEW genomeDefs.json
- * name (collections.cpp was explicitly out of scope for the earlier JSON consolidation and never
- * renamed in lockstep -- see genomeDefs.json's own "Renamed" doc comments for that history).
- *
- * **Real bug caught and fixed while emptying this**: simply leaving the OLD entries in place after
- * renaming collections.cpp itself would have been actively WRONG, not just dead weight -- several
- * old KEYS (e.g. "S_2", "S_5", "S_8"...) are ALSO names the renamed roster now legitimately emits
- * for a DIFFERENT shape (e.g. the roster's real new "S_2" entry, formerly "C_3", would have been
- * silently redirected onto the "S_1⊕1" folder by the stale `S_2: 'S_1⊕1'` entry -- wrong target,
- * silently). Whenever collections.cpp itself gets renamed to match a genomeDefs.json rename (now
- * the preferred approach -- see genomeDefs.json's own doc comment), this table needs NO entries for
- * that rename, precisely because there's no more name mismatch to bridge. Only add an entry here
- * again for a case collections.cpp genuinely can't/won't mirror directly (its own two double-crit
- * groups, if renamed on the TS side without a matching C++ rename, would need this again). */
-const ROSTER_TO_FOLDER_NAME: Record<string, string> = {};
-
-function rosterFolderName(rosterName: string): string {
-  return ROSTER_TO_FOLDER_NAME[rosterName] ?? rosterName;
-}
 
 /** A roster element's authored left-side encoding (stalks/src/collections.cpp's own convention --
  * digits 0-8 as-is, ports 'a'/'b' as literal crit-port letters, ',' separating boundaries) into the
@@ -859,22 +816,22 @@ function leftSideDisplay(enc: string): string {
  * shares S_1's; S_4 shares S_3's) has no extra entry for it here.
  *
  * Static reference labels, not PositionRef -- there's no real analyzed Collect entry behind them
- * (S_3/S_4 -- displayed as "Z_1"/"Z_2" since 2026-08-28, see ROSTER_TO_FOLDER_NAME -- in particular
+ * (S_3/S_4 -- displayed as "Z_1"/"Z_2" since 2026-08-28 -- in particular
  * have two crits, which isSingleAlpha rejects outright; S_1/S_2's
  * single-port shapes use 'a' as a schematic port placeholder in the registry, not necessarily the
- * literal alpha token). Keyed by rosterFolderName() so collect.ts's Collections panel lists them
+ * literal alpha token). Keyed by roster name so collect.ts's Collections panel lists them
  * under the right folder (aliased onto an existing NAMED_FAMILIES folder for S_1/S_2, or its own
  * roster-only folder otherwise -- see COLLECTION_ROSTER_FOLDER_NAMES). Does NOT include the
  * collection's own rep -- see KNOWN_COLLECTION_REP, rendered separately (pinned to the top of the
  * panel's item list, in bold) since it's the shared reduction target, not an ordinary member. */
 export const KNOWN_COLLECTION_MEMBERS: Record<string, string[]> = Object.fromEntries(
-  COLLECTION_ROSTERS.map(r => [rosterFolderName(r.name), r.elements.map(leftSideDisplay)]),
+  COLLECTION_ROSTERS.map(r => [r.name, r.elements.map(leftSideDisplay)]),
 );
 
 /** Same keying as KNOWN_COLLECTION_MEMBERS, for each group's display-only "unhandled" members --
  * real collection members quickCanon deliberately never reduces (see CollectionRosterEntry). */
 export const KNOWN_COLLECTION_UNHANDLED: Record<string, string[]> = Object.fromEntries(
-  COLLECTION_ROSTERS.map(r => [rosterFolderName(r.name), r.unhandled.map(leftSideDisplay)]),
+  COLLECTION_ROSTERS.map(r => [r.name, r.unhandled.map(leftSideDisplay)]),
 );
 
 /** A collection's own shared reduction target (the roster's deliberately-OMITTED lowest-order/rep
@@ -883,7 +840,7 @@ export const KNOWN_COLLECTION_UNHANDLED: Record<string, string[]> = Object.fromE
  * KNOWN_COLLECTION_MEMBERS. A collection sharing its pair-partner's rep instead of having its own
  * (S_2 shares S_1's; S_4 shares S_3's) has no entry here. */
 export const KNOWN_COLLECTION_REP: Record<string, string> = Object.fromEntries(
-  COLLECTION_ROSTERS.filter(r => r.rep).map(r => [rosterFolderName(r.name), leftSideDisplay(r.rep)]),
+  COLLECTION_ROSTERS.filter(r => r.rep).map(r => [r.name, leftSideDisplay(r.rep)]),
 );
 
 /** Folder names the roster JSON contributes to the Collections panel, in the JSON's own (authored)
@@ -891,7 +848,7 @@ export const KNOWN_COLLECTION_REP: Record<string, string> = Object.fromEntries(
  * S_1⊕1, Z_1, Z_2, and whatever's added later) even when no NAMED_GENOME_DEFS entry exists for it
  * (the roster's own "S_3"/"S_4", displayed as "Z_1"/"Z_2" today), with no TS-side edit required
  * when collections.cpp registers something new. */
-export const COLLECTION_ROSTER_FOLDER_NAMES: string[] = COLLECTION_ROSTERS.map(r => rosterFolderName(r.name));
+export const COLLECTION_ROSTER_FOLDER_NAMES: string[] = COLLECTION_ROSTERS.map(r => r.name);
 
 export const GENOME_NAMES: Record<string, string> = withCompactKeys(REGISTRY.named);
 

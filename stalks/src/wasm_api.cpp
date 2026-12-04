@@ -4,6 +4,7 @@
 #include "canon.hpp"      // canonicalizeDecompressedTracked
 #include "collections.hpp" // quickCanon
 #include "encoding.hpp"   // parsePosition, serialize
+#include "json_util.hpp"  // jsonStr
 #include "moves.hpp"      // enclosureChildTracked / joinChildTracked, Enclosure/Join
 #include "tokens.hpp"     // EncodingError
 #include "position.hpp"   // Position, CompSrc
@@ -138,13 +139,9 @@ void writePosSrc(std::string& o, const std::vector<stalks::CompSrc>& v) { writeA
 std::string jsonError(const std::string& reason, const std::string& message) {
     std::string o = "{\"ok\":false,\"reason\":\"";
     o += reason;
-    o += "\",\"message\":\"";
-    for (char ch : message) {
-        if (ch == '"' || ch == '\\')
-            o += '\\';
-        o += ch;
-    }
-    o += "\"}";
+    o += "\",\"message\":";
+    stalks::jsonStr(o, message);
+    o += "}";
     return o;
 }
 
@@ -200,9 +197,7 @@ std::string applyMoveTracked(std::string parentEnc, std::string psrcJson, int ki
         writePosSrc(out, tc.src);
         out += "}";
         return out;
-    } catch (const stalks::EncodingError& e) {
-        return jsonError("engine-error", e.what());
-    } catch (const std::exception& e) {
+    } catch (const std::exception& e) {  // EncodingError included
         return jsonError("engine-error", e.what());
     } catch (...) {
         return jsonError("engine-error", "unknown");
@@ -266,9 +261,7 @@ std::string canonicalizeTrackedProvenance(std::string enc) {
         }
         out += "]}";
         return out;
-    } catch (const stalks::EncodingError& e) {
-        return jsonError("engine-error", e.what());
-    } catch (const std::exception& e) {
+    } catch (const std::exception& e) {  // EncodingError included
         return jsonError("engine-error", e.what());
     } catch (...) {
         return jsonError("engine-error", "unknown");
@@ -280,7 +273,7 @@ std::string canonicalizeTrackedProvenance(std::string enc) {
 // Needed so a caller holding some other position's full canon (e.g. one specific play-child
 // already picked out of a fully-valued children list) can find which quick-canon equivalence
 // class it falls into, to dedupe a list of such children down to one representative per class
-// (see collectGenetics.ts's classifyChildrenByDisaPoint / the T-row declutter). Mirrors
+// (the Collect pane's T-row declutter). Mirrors
 // writeQuickCanon's JSON shape in analyze.cpp: {"enc":..,"offset":..}.
 //
 // Success shape: {"ok":true,"enc":"<rep>","offset":0|1}. Failure shape (malformed input):
@@ -290,14 +283,8 @@ std::string quickCanonOf(std::string enc) {
         const stalks::Position p = stalks::parsePosition(enc);
         const stalks::QuickCanonResult qc = stalks::quickCanon(p);
         std::string out = "{\"ok\":true,\"enc\":";
-        // Reuse the encoding string writer via a tiny local JSON-string escape (mirrors jsonError's).
-        out += '"';
-        for (char ch : stalks::serialize(qc.rep)) {
-            if (ch == '"' || ch == '\\')
-                out += '\\';
-            out += ch;
-        }
-        out += "\",\"offset\":";
+        stalks::jsonStr(out, stalks::serialize(qc.rep));
+        out += ",\"offset\":";
         out += std::to_string(qc.offset);
         out += "}";
         return out;

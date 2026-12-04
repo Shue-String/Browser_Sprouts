@@ -3,11 +3,13 @@
 #include "boundary.hpp"
 #include "canon.hpp"
 #include "encoding.hpp"
+#include "labeled.hpp"
 #include "unionfind.hpp"
 
 #include <algorithm>
 #include <map>
 #include <set>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -15,260 +17,98 @@ namespace stalks {
 
 namespace {
 
-// Working representation during a move: tokens tagged with index-free identities so
-// that walk surgery never has to remap occ indices or Dyck positions. Membrane
-// identity lives in membLabel (shared by the two occurrences of one membrane); joint
-// identity in jointId (shared by the two visits). 7/8 are re-derived at emission.
-struct Item {
-    Token tok;
-    int membLabel = -1;
-    int jointId = -1;
-    // Provenance tag: an opaque caller-supplied id (a live VertexId, in the frontend) that
-    // rides every transformation so a token in the child can be traced back to the parent
-    // vertex it descends from, or to GEN_SRC for the vertex the move generates. Invisible to
-    // every canonical-value/key/emit path (they read only tok/membLabel/jointId), so it can
-    // never perturb canonicalization; struct-copy transforms (rotate/reverse/reorder) carry it
-    // for free, and only type-changing transforms (transmute/chop/decay/consume) set it
-    // explicitly. Default -1 (unset) in the untracked path.
-    int srcId = -1;
-};
+// Moves work on the labeled form (labeled.hpp): tokens tagged with index-free membrane and joint
+// identities, so walk surgery never has to remap occurrence indices or Dyck positions.
 
-Item memb(int label, int srcId = -1) { return Item{MEMB, label, -1, srcId}; }
+Slot memb(int label, int srcId = -1) { return Slot{MEMB, label, -1, srcId}; }
 
-using IWalk = std::vector<Item>;
-using IRegion = std::vector<IWalk>;
-
-struct IComp {
-    std::vector<IRegion> regions;
-    int nextLabel = 0;
-    int nextJoint = 0;
-};
-
-// Build the labeled working form. Pseudo-points (3/4/5/6) are only legal here for the
-// interior-move path (allowPseudo); they ride along as opaque Items. The exterior move
-// generators reject them earlier.
-IComp labeled(const Component& c, bool allowPseudo = false, const CompSrc* src = nullptr) {
+// The labeled form of a component a move is about to be made in. A move needs every membrane
+// paired and no compressed pseudo-points -- except on the interior-move path (allowPseudo), where
+// pseudo-points ride along as opaque slots.
+LComp labeled(const Component& c, bool allowPseudo = false, const CompSrc* src = nullptr) {
     if (c.dead)
         throw EncodingError("cannot move in a dead component");
-    const auto pairIdx = c.pairIndex();
-    IComp out;
-    out.nextLabel = static_cast<int>(c.pairings.size());
-    out.regions.resize(c.regions.size());
-    for (std::size_t r = 0; r < c.regions.size(); ++r) {
-        for (std::size_t b = 0; b < c.regions[r].size(); ++b) {
-            const Bnd& w = c.regions[r][b];
-            std::vector<int> jointAt(w.size(), -1);
-            for (const auto& [open, close] : jointPairs(w)) {
-                jointAt[static_cast<std::size_t>(open)] = out.nextJoint;
-                jointAt[static_cast<std::size_t>(close)] = out.nextJoint;
-                ++out.nextJoint;
-            }
-            IWalk iw;
-            iw.reserve(w.size());
-            std::uint32_t occ = 0;
-            for (std::size_t k = 0; k < w.size(); ++k) {
-                Item it{w[k], -1, -1};
-                if (src)
-                    it.srcId = (*src)[r][b][k];
-                if (w[k] == MEMB) {
-                    const int pi = pairIdx[r][b][occ++];
-                    if (pi < 0)
-                        throw EncodingError(
-                            "move engine requires fully paired membranes (no bare 9s)");
-                    it.membLabel = pi;
-                } else if (isJoint(w[k])) {
-                    it.jointId = jointAt[k];
-                } else if (isPseudo(w[k]) && !allowPseudo) {
-                    throw EncodingError("decompress pseudo-points before generating moves");
-                }
-                iw.push_back(it);
-            }
-            out.regions[r].push_back(std::move(iw));
-        }
-    }
-    return out;
+    LComp lc = toLabeled(c, src);
+    if (lc.nextLabel != static_cast<int>(c.pairings.size()))
+        throw EncodingError("move engine requires fully paired membranes (no bare 9s)");
+    if (!allowPseudo)
+        for (const auto& reg : lc.regions)
+            for (const auto& w : reg)
+                for (const Slot& s : w)
+                    if (isPseudo(s.tok))
+                        throw EncodingError("decompress pseudo-points before generating moves");
+    return lc;
 }
 
-// Emit a walk as tokens, re-deriving 7/8 in first-seen order.
-Bnd emitBnd(const IWalk& w) {
-    Bnd out;
-    out.reserve(w.size());
-    std::set<int> seen;
-    for (const auto& it : w) {
-        if (it.jointId >= 0)
-            out.push_back(seen.insert(it.jointId).second ? JOINTSTART : JOINTEND);
-        else
-            out.push_back(it.tok);
-    }
-    return out;
-}
-
-// The paper's "chop": a joint whose two visits are cyclically adjacent is a distal and
-// collapses to a single scab. Repeats until stable (chops can cascade).
-bool chopWalk(IWalk& w) {
-    bool changed = false;
-    bool again = true;
-    while (again) {
-        again = false;
-        const int n = static_cast<int>(w.size());
-        std::map<int, std::pair<int, int>> visits;
-        for (int k = 0; k < n; ++k)
-            if (w[static_cast<std::size_t>(k)].jointId >= 0) {
-                auto [it, ins] = visits.try_emplace(w[static_cast<std::size_t>(k)].jointId,
-                                                    std::make_pair(k, -1));
-                if (!ins)
-                    it->second.second = k;
-            }
-        for (const auto& [id, pq] : visits) {
-            const auto [p, q] = pq;
-            if (q < 0)
-                continue;
-            if (q == p + 1 || (p == 0 && q == n - 1)) {
-                // The distal's two visits are one vertex; the surviving scab keeps its srcId.
-                const int keepSrc = w[static_cast<std::size_t>(p)].srcId;
-                w.erase(w.begin() + q);
-                w[static_cast<std::size_t>(p)] = Item{SCAB, -1, -1, keepSrc};
-                again = changed = true;
-                break;
-            }
-        }
-    }
-    return changed;
-}
-
-// Chop, drop empties, decay (membrane alone in a region: the region dies, the other
-// occurrence becomes a scab in place), isolation (a scab -- or a special point, which
-// behaves like one here -- alone in a region is dead). Iterated to fixpoint.
-void cleanup(IComp& c) {
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (auto& reg : c.regions)
-            for (auto& w : reg)
-                if (chopWalk(w))
-                    changed = true;
-        for (auto& reg : c.regions) {
-            const auto before = reg.size();
-            std::erase_if(reg, [](const IWalk& w) { return w.empty(); });
-            if (reg.size() != before)
-                changed = true;
-        }
-        {
-            const auto before = c.regions.size();
-            std::erase_if(c.regions, [](const IRegion& r) { return r.empty(); });
-            if (c.regions.size() != before)
-                changed = true;
-        }
-        for (std::size_t r = 0; r < c.regions.size(); ++r) {
-            auto& reg = c.regions[r];
-            if (reg.size() != 1 || reg[0].size() != 1)
-                continue;
-            const Item it = reg[0][0];
-            if (it.tok == SCAB || isSpecialPoint(it.tok)) {  // isolated: dead (scab, or special point)
-                c.regions.erase(c.regions.begin() + static_cast<long long>(r));
-                changed = true;
-                break;
-            }
-            if (it.tok == MEMB) {  // decay
-                const int lbl = it.membLabel;
-                c.regions.erase(c.regions.begin() + static_cast<long long>(r));
-                for (auto& reg2 : c.regions)
-                    for (auto& w2 : reg2)
-                        for (auto& it2 : w2)
-                            if (it2.membLabel == lbl) {
-                                it2.tok = SCAB;
-                                it2.membLabel = -1;
-                            }
-                changed = true;
-                break;
-            }
-        }
-    }
-}
-
-// Slacked pre-canon rotation: lexicographically least emitted form; first minimal
-// shift on ties (deterministic, not proven minimal across membrane labelings).
-void normalizeWalk(IWalk& w) {
-    const int n = static_cast<int>(w.size());
-    if (n < 2)
-        return;
-    IWalk cur = w;
-    IWalk best = w;
+// Slacked pre-canon rotation: rotate `w` to its lexicographically least emitted form (first
+// minimal shift on ties -- deterministic, not proven minimal across membrane labelings) and
+// return that form.
+Bnd normalizeWalk(LBnd& w) {
     Bnd bestKey = emitBnd(w);
-    for (int s = 1; s < n; ++s) {
-        std::rotate(cur.begin(), cur.begin() + 1, cur.end());
-        Bnd key = emitBnd(cur);
+    std::size_t best = 0;
+    for (std::size_t s = 1; s < w.size(); ++s) {
+        Bnd key = emitBnd(w, s);
         if (key < bestKey) {
             bestKey = std::move(key);
-            best = cur;
+            best = s;
         }
     }
-    w = std::move(best);
+    if (best)
+        std::rotate(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(best), w.end());
+    return bestKey;
 }
 
-std::vector<Bnd> regionKey(const IRegion& reg) {
+// A region together with its emitted form (one Bnd per walk, in order) -- what regions are
+// compared by. Carried along so no walk is re-emitted just to be compared.
+struct KeyedRegion {
+    LRegion reg;
     std::vector<Bnd> key;
-    key.reserve(reg.size());
-    for (const auto& w : reg)
-        key.push_back(emitBnd(w));
-    return key;
-}
+};
 
-IRegion normalizedCopy(IRegion reg) {
-    for (auto& w : reg)
-        normalizeWalk(w);
-    std::sort(reg.begin(), reg.end(),
-              [](const IWalk& a, const IWalk& b) { return emitBnd(a) < emitBnd(b); });
-    return reg;
-}
-
-// Rotate boundaries canonically, sort them, and mirror the whole region if the
-// mirrored form sorts strictly lower (old lesserOrder / flipReversedRegions).
-void normalizeRegion(IRegion& reg) {
-    IRegion fwd = normalizedCopy(reg);
-    IRegion rev = reg;
-    for (auto& w : rev)
-        std::reverse(w.begin(), w.end());
-    rev = normalizedCopy(std::move(rev));
-    reg = (regionKey(rev) < regionKey(fwd)) ? std::move(rev) : std::move(fwd);
-}
-
-// Emit the token Component and, in lockstep, the parallel provenance (srcOut[r][b][k] is the
-// srcId of the k-th emitted token). emitBnd emits exactly one token per Item, so the walk of
-// srcIds is 1:1 with the emitted boundary.
-Component emitComponent(const std::vector<IRegion>& regs, CompSrc& srcOut) {
-    Component out;
-    srcOut.assign(regs.size(), {});
-    std::map<int, std::vector<MRef>> byLabel;
-    for (std::uint32_t r = 0; r < regs.size(); ++r) {
-        std::vector<Bnd> region;
-        srcOut[r].resize(regs[r].size());
-        for (std::uint32_t b = 0; b < regs[r].size(); ++b) {
-            std::uint32_t occ = 0;
-            std::vector<int> bsrc;
-            bsrc.reserve(regs[r][b].size());
-            for (const auto& it : regs[r][b]) {
-                if (it.tok == MEMB)
-                    byLabel[it.membLabel].push_back({r, b, occ++});
-                bsrc.push_back(it.srcId);
-            }
-            region.push_back(emitBnd(regs[r][b]));
-            srcOut[r][b] = std::move(bsrc);
-        }
-        out.regions.push_back(std::move(region));
+// Rotate every walk canonically and sort the walks by emitted form.
+KeyedRegion normalizedCopy(LRegion reg) {
+    struct KeyedWalk {
+        Bnd key;
+        LBnd w;
+    };
+    std::vector<KeyedWalk> walks;
+    walks.reserve(reg.size());
+    for (auto& w : reg) {
+        Bnd key = normalizeWalk(w);
+        walks.push_back({std::move(key), std::move(w)});
     }
-    for (const auto& [label, refs] : byLabel) {
-        if (refs.size() != 2)
-            throw EncodingError("internal: membrane label without exactly two occurrences");
-        out.pairings.push_back({refs[0], refs[1]});
+    std::sort(walks.begin(), walks.end(),
+              [](const KeyedWalk& a, const KeyedWalk& b) { return a.key < b.key; });
+    KeyedRegion out;
+    out.reg.reserve(walks.size());
+    out.key.reserve(walks.size());
+    for (auto& kw : walks) {
+        out.key.push_back(std::move(kw.key));
+        out.reg.push_back(std::move(kw.w));
     }
     return out;
 }
 
-// Split into pairing-connected components (the oplus decomposition), sort regions
-// within each per the pre-canon rules, and emit. Components come out ordered by the
-// smallest region index they contain. Each emitted component is paired with its provenance.
-std::vector<std::pair<Component, CompSrc>> splitAndEmit(const IComp& ic) {
+// Normalize a region in place -- walks rotated canonically and sorted, and the whole region
+// mirrored if the mirrored form sorts strictly lower (old lesserOrder / flipReversedRegions) --
+// and return its emitted form.
+std::vector<Bnd> normalizeRegion(LRegion& reg) {
+    LRegion mirror = reg;
+    for (auto& w : mirror)
+        std::reverse(w.begin(), w.end());
+    KeyedRegion fwd = normalizedCopy(std::move(reg));
+    KeyedRegion rev = normalizedCopy(std::move(mirror));
+    KeyedRegion& best = (rev.key < fwd.key) ? rev : fwd;
+    reg = std::move(best.reg);
+    return std::move(best.key);
+}
+
+// Split into pairing-connected components (the oplus decomposition), sort each one's regions per
+// the pre-canon rules (boundary count, then emitted form -- `keys`, parallel to ic.regions), and
+// emit. Components come out ordered by the smallest region index they contain; each is paired
+// with its provenance.
+std::vector<std::pair<Component, CompSrc>> splitAndEmit(LComp&& ic,
+                                                       std::vector<std::vector<Bnd>>&& keys) {
     const std::size_t n = ic.regions.size();
     if (n == 0) {
         Component dead;
@@ -276,49 +116,60 @@ std::vector<std::pair<Component, CompSrc>> splitAndEmit(const IComp& ic) {
         return {{std::move(dead), CompSrc{}}};
     }
     UnionFind uf(n);
-    std::map<int, int> firstRegionOfLabel;
+    std::vector<int> firstRegionOfLabel(static_cast<std::size_t>(ic.nextLabel), -1);
     for (std::size_t r = 0; r < n; ++r)
         for (const auto& w : ic.regions[r])
-            for (const auto& it : w)
-                if (it.membLabel >= 0) {
-                    auto [pos, ins] =
-                        firstRegionOfLabel.try_emplace(it.membLabel, static_cast<int>(r));
-                    if (!ins)
-                        uf.unite(pos->second, static_cast<int>(r));
+            for (const Slot& s : w)
+                if (s.label >= 0) {
+                    if (static_cast<std::size_t>(s.label) >= firstRegionOfLabel.size())
+                        firstRegionOfLabel.resize(static_cast<std::size_t>(s.label) + 1, -1);
+                    int& first = firstRegionOfLabel[static_cast<std::size_t>(s.label)];
+                    if (first < 0)
+                        first = static_cast<int>(r);
+                    else
+                        uf.unite(first, static_cast<int>(r));
                 }
 
-    std::map<int, std::size_t> rootOrder;
-    std::vector<std::vector<IRegion>> groups;
+    std::vector<int> groupOfRoot(n, -1);
+    std::vector<std::vector<KeyedRegion>> groups;
     for (std::size_t r = 0; r < n; ++r) {
-        const int root = uf.find(static_cast<int>(r));
-        auto [it, ins] = rootOrder.try_emplace(root, groups.size());
-        if (ins)
+        int& g = groupOfRoot[static_cast<std::size_t>(uf.find(static_cast<int>(r)))];
+        if (g < 0) {
+            g = static_cast<int>(groups.size());
             groups.emplace_back();
-        groups[it->second].push_back(ic.regions[r]);
+        }
+        groups[static_cast<std::size_t>(g)].push_back(
+            {std::move(ic.regions[r]), std::move(keys[r])});
     }
 
     std::vector<std::pair<Component, CompSrc>> out;
     out.reserve(groups.size());
     for (auto& regs : groups) {
-        std::sort(regs.begin(), regs.end(), [](const IRegion& a, const IRegion& b) {
-            if (a.size() != b.size())
-                return a.size() < b.size();
-            return regionKey(a) < regionKey(b);
+        std::sort(regs.begin(), regs.end(), [](const KeyedRegion& a, const KeyedRegion& b) {
+            if (a.reg.size() != b.reg.size())
+                return a.reg.size() < b.reg.size();
+            return a.key < b.key;
         });
+        std::vector<LRegion> ordered;
+        ordered.reserve(regs.size());
+        for (auto& kr : regs)
+            ordered.push_back(std::move(kr.reg));
         CompSrc src;
-        Component c = emitComponent(regs, src);
+        Component c = fromLabeled(ordered, &src, /*requirePaired=*/true);
         out.emplace_back(std::move(c), std::move(src));
     }
     return out;
 }
 
-// Common move tail: cleanup to fixpoint, normalize every region, split into pairing-
-// connected components. Each emitted piece carries its provenance (parallel to its regions).
-std::vector<std::pair<Component, CompSrc>> finishComponent(IComp& ic) {
-    cleanup(ic);
+// Common move tail: cleanup to fixpoint, normalize every region, split into pairing-connected
+// components. Each emitted piece carries its provenance (parallel to its regions). Consumes `ic`.
+std::vector<std::pair<Component, CompSrc>> finishComponent(LComp& ic) {
+    cleanup(ic, /*specialsDie=*/true);
+    std::vector<std::vector<Bnd>> keys;
+    keys.reserve(ic.regions.size());
     for (auto& reg : ic.regions)
-        normalizeRegion(reg);
-    return splitAndEmit(ic);
+        keys.push_back(normalizeRegion(reg));
+    return splitAndEmit(std::move(ic), std::move(keys));
 }
 
 // Drop provenance from a finishComponent result (for the untracked public API).
@@ -378,19 +229,107 @@ void spliceChildTracked(const TrackedCanon& parent, std::size_t comp,
     }
 }
 
+// Every interior move on a compressed pseudo-point of `p` (paper rewrites (3q*)=(q*), (4q*)=(q*),
+// (5q*)=(2q*), (6q*)=(3q*)), applied to the compressed form directly: fn(raw child, tag).
+template <class Fn>
+void forEachInteriorMove(const Position& p, Fn&& fn) {
+    for (std::size_t k = 0; k < p.components.size(); ++k) {
+        const Component& c = p.components[k];
+        if (c.dead)
+            continue;
+        std::optional<LComp> base;  // labeled on the first pseudo-point; each move takes a copy
+        for (std::uint32_t r = 0; r < c.regions.size(); ++r) {
+            for (std::uint32_t b = 0; b < c.regions[r].size(); ++b) {
+                const Bnd& w = c.regions[r][b];
+                for (int pos = 0; pos < static_cast<int>(w.size()); ++pos) {
+                    const Token t = w[static_cast<std::size_t>(pos)];
+                    if (!isPseudo(t))
+                        continue;
+                    if (!base)
+                        base = labeled(c, /*allowPseudo=*/true);
+                    LComp ic = *base;
+                    LBnd& tw = ic.regions[r][b];
+                    switch (t) {
+                        case DISA:
+                        case HOLL:  // (3q*)=(q*), (4q*)=(q*): the pseudo-point is removed
+                            tw.erase(tw.begin() + pos);
+                            break;
+                        case SPLIT:  // (5q*)=(2q*)
+                            tw[static_cast<std::size_t>(pos)] = Slot{SCAB, -1, -1};
+                            break;
+                        default:  // TRIP: (6q*)=(3q*)
+                            tw[static_cast<std::size_t>(pos)] = Slot{DISA, -1, -1};
+                            break;
+                    }
+                    fn(spliceChild(p, k, stripSrc(finishComponent(ic))),
+                       MoveTag{MoveKind::InteriorPseudo, k, r, b, 0, 0, 0, pos, 0});
+                }
+            }
+        }
+    }
+}
+
+// Gathers the children of one parent: each raw (post-move) position is canonicalized and
+// validated, and the first move reaching each distinct (child, packed special-point movetype) is
+// kept. `tagBase` is the position the moves' indices refer to (for enclosure/join/external moves,
+// the decompressed parent).
+class ChildCollector {
+public:
+    ChildCollector(const Position& parent, const Position& tagBase)
+        : parent_(parent), tagBase_(tagBase), special_(hasSpecialPoint(parent)) {}
+
+    void add(Position&& raw, const MoveTag& tag) {
+        Position child = canonicalize(raw);
+        child.validate();
+        int packed = 0;
+        if (special_)
+            packed = packMovetypes(
+                specialPointMovetypes(parent_, edgeTagFromMoveTag(tagBase_, tag), child));
+        if (seen_.insert({serialize(child), packed}).second)
+            children.emplace_back(std::move(child), tag);
+    }
+
+    // The collected children without their tags.
+    std::vector<Position> positions() {
+        std::vector<Position> out;
+        out.reserve(children.size());
+        for (auto& [child, tag] : children) {
+            (void)tag;
+            out.push_back(std::move(child));
+        }
+        return out;
+    }
+
+    std::vector<std::pair<Position, MoveTag>> children;
+
+private:
+    const Position& parent_;
+    const Position& tagBase_;
+    bool special_;
+    std::set<std::pair<std::string, int>> seen_;
+};
+
 } // namespace
 
-// Shared enclosure surgery. `src` (null in the untracked path) stamps input token provenance;
-// the returned pieces carry provenance parallel to their regions.
-static std::vector<std::pair<Component, CompSrc>>
-applyEnclosureImpl(const Component& c, const Enclosure& m, const CompSrc* src) {
-    IComp ic = labeled(c, /*allowPseudo=*/false, src);
+MoveTag moveTag(std::size_t component, const Enclosure& m) {
+    return MoveTag{MoveKind::Enclosure, component, m.region, m.boundary, m.mask, 0, 0, m.i, m.j};
+}
+MoveTag moveTag(std::size_t component, const Join& m) {
+    return MoveTag{MoveKind::Join, component, m.region, 0, 0, m.b1, m.b2, m.i, m.j};
+}
+MoveTag moveTag(std::size_t component, const External& m) {
+    return MoveTag{MoveKind::External, component, 0, 0, 0, 0, 0, 0, 0, m};
+}
+
+// Enclosure surgery on an already-labeled component (taken by value: the surgery consumes it).
+// The returned pieces carry provenance parallel to their regions.
+static std::vector<std::pair<Component, CompSrc>> applyEnclosureOn(LComp ic, const Enclosure& m) {
     if (m.region >= ic.regions.size())
         throw EncodingError("enclosure region index out of range");
-    IRegion& reg = ic.regions[m.region];
+    LRegion& reg = ic.regions[m.region];
     if (m.boundary >= reg.size())
         throw EncodingError("enclosure boundary index out of range");
-    const IWalk w = reg[m.boundary];
+    const LBnd w = reg[m.boundary];
     const int n = static_cast<int>(w.size());
     int i = m.i;
     int j = m.j;
@@ -403,11 +342,11 @@ applyEnclosureImpl(const Component& c, const Enclosure& m, const CompSrc* src) {
         throw EncodingError("enclosure mask out of range");
 
     std::set<int> deadLabels;
-    IWalk L, R;
+    LBnd L, R;
 
     if (i == j) {
         // Self-connection. The two arcs are the endpoint's two sides of the new loop.
-        const Item p = w[static_cast<std::size_t>(i)];
+        const Slot p = w[static_cast<std::size_t>(i)];
         if (p.tok == SPOT) {
             if (n != 1)
                 throw EncodingError("spot on a multi-token boundary");
@@ -428,13 +367,13 @@ applyEnclosureImpl(const Component& c, const Enclosure& m, const CompSrc* src) {
             throw EncodingError("only spots and appendages can self-connect");
         }
     } else {
-        const Item p1 = w[static_cast<std::size_t>(i)];
-        const Item p2 = w[static_cast<std::size_t>(j)];
+        const Slot p1 = w[static_cast<std::size_t>(i)];
+        const Slot p2 = w[static_cast<std::size_t>(j)];
         if (p1.jointId >= 0 && p1.jointId == p2.jointId)
             throw EncodingError("cannot connect a joint to its own other side");
 
-        IWalk arc1(w.begin() + i + 1, w.begin() + j);
-        IWalk arc2(w.begin() + j + 1, w.end());
+        LBnd arc1(w.begin() + i + 1, w.begin() + j);
+        LBnd arc2(w.begin() + j + 1, w.end());
         arc2.insert(arc2.end(), w.begin(), w.begin() + i);
 
         // Endpoint consumption, derived from corner geometry: the cut splits the
@@ -444,7 +383,7 @@ applyEnclosureImpl(const Component& c, const Enclosure& m, const CompSrc* src) {
         // its partner occurrence cross-region; a consumed joint half kills the other
         // visit on this walk.
         std::set<int> deadJoints;
-        auto consume = [&](const Item& p) -> int {
+        auto consume = [&](const Slot& p) -> int {
             switch (p.tok) {
                 case SPOT:
                     throw EncodingError("spot on a multi-token boundary");
@@ -453,7 +392,7 @@ applyEnclosureImpl(const Component& c, const Enclosure& m, const CompSrc* src) {
                 case SCAB:
                     return -1;
                 case MEMB:
-                    deadLabels.insert(p.membLabel);
+                    deadLabels.insert(p.label);
                     return -1;
                 default:  // joint half
                     deadJoints.insert(p.jointId);
@@ -462,8 +401,8 @@ applyEnclosureImpl(const Component& c, const Enclosure& m, const CompSrc* src) {
         };
         const int rem1 = consume(p1);
         const int rem2 = consume(p2);
-        auto scrub = [&](IWalk& a) {
-            std::erase_if(a, [&](const Item& it) {
+        auto scrub = [&](LBnd& a) {
+            std::erase_if(a, [&](const Slot& it) {
                 return it.jointId >= 0 && deadJoints.count(it.jointId) > 0;
             });
         };
@@ -482,7 +421,7 @@ applyEnclosureImpl(const Component& c, const Enclosure& m, const CompSrc* src) {
                 splitLabel.try_emplace(it.jointId, 0);
         for (auto& [id, lbl] : splitLabel)
             lbl = ic.nextLabel++;
-        auto transmute = [&](IWalk& a) {
+        auto transmute = [&](LBnd& a) {
             for (auto& it : a) {
                 if (it.jointId >= 0) {
                     const auto found = splitLabel.find(it.jointId);
@@ -513,7 +452,7 @@ applyEnclosureImpl(const Component& c, const Enclosure& m, const CompSrc* src) {
 
     // Distribute the region's other boundaries per the mask; L replaces the old
     // region in place, R is appended (so other regions keep their indices).
-    IRegion Lreg, Rreg;
+    LRegion Lreg, Rreg;
     Rreg.push_back(std::move(R));
     std::uint32_t bit = 0;
     for (std::size_t b2 = 0; b2 < reg.size(); ++b2) {
@@ -533,20 +472,20 @@ applyEnclosureImpl(const Component& c, const Enclosure& m, const CompSrc* src) {
     // Consumed membranes take their partner occurrences with them.
     for (auto& reg2 : ic.regions)
         for (auto& w2 : reg2)
-            std::erase_if(w2, [&](const Item& it) {
-                return it.membLabel >= 0 && deadLabels.count(it.membLabel) > 0;
+            std::erase_if(w2, [&](const Slot& it) {
+                return it.label >= 0 && deadLabels.count(it.label) > 0;
             });
 
     return finishComponent(ic);
 }
 
 std::vector<Component> applyEnclosure(const Component& c, const Enclosure& m) {
-    return stripSrc(applyEnclosureImpl(c, m, nullptr));
+    return stripSrc(applyEnclosureOn(labeled(c), m));
 }
 
 std::vector<std::pair<Component, CompSrc>>
 applyEnclosureTracked(const Component& c, const CompSrc& src, const Enclosure& m) {
-    return applyEnclosureImpl(c, m, &src);
+    return applyEnclosureOn(labeled(c, /*allowPseudo=*/false, &src), m);
 }
 
 Position applyEnclosure(const Position& p, std::size_t comp, const Enclosure& m) {
@@ -571,7 +510,7 @@ TrackedCanon enclosureChildTracked(const TrackedCanon& parent, std::size_t comp,
 // identity beyond its own content: nothing elsewhere references it (unlike a membrane, whose
 // partner occurrence cares which physical boundary it is, or a joint, whose two visits must stay
 // matched). Mirrors canon.cpp's isTrivialBnd at the pre-move raw-token level.
-bool swapSafeBnd(const Bnd& w) {
+static bool swapSafeBnd(const Bnd& w) {
     for (Token t : w)
         if (t == MEMB || isJoint(t))
             return false;
@@ -579,7 +518,7 @@ bool swapSafeBnd(const Bnd& w) {
 }
 
 // Mask values to try when distributing a region's "other" boundaries (every boundary except
-// `boundary`, in ascending index order -- matching applyEnclosureImpl's bit assignment) between an
+// `boundary`, in ascending index order -- matching applyEnclosureOn's bit assignment) between an
 // enclosure move's two new regions. Naively every value in [0, 2^others) is a candidate -- but when
 // several "other" boundaries are byte-identical AND swap-safe (see swapSafeBnd), which specific
 // ones land on which side is unobservable in the result: only the COUNT assigned to each side can
@@ -591,7 +530,7 @@ bool swapSafeBnd(const Bnd& w) {
 // an approximation. Non-swap-safe boundaries (and singleton runs) keep both bit values, exactly as
 // before. This is what keeps e.g. an isolated-spot position's enclosure enumeration (every spot can
 // self-enclose, distributing the OTHER n-1 identical spots) from blowing up as 2^(n-1) per spot.
-std::vector<std::uint32_t> enclosureMasks(const std::vector<Bnd>& reg, std::size_t boundary) {
+static std::vector<std::uint32_t> enclosureMasks(const std::vector<Bnd>& reg, std::size_t boundary) {
     std::vector<std::size_t> otherBit;  // otherBit[bit] = region boundary index for that bit
     otherBit.reserve(reg.size() > 0 ? reg.size() - 1 : 0);
     for (std::size_t b2 = 0; b2 < reg.size(); ++b2)
@@ -684,55 +623,39 @@ std::vector<Enclosure> enclosureMoves(const Component& c) {
     return out;
 }
 
-// Every distinct child of `p` reachable by a single enclosure move. A thin wrapper over
-// enclosureMoves + applyEnclosure: it runs each generated move, canonicalizes and validates the
-// result, and dedups by serialization (first occurrence kept, so the order is deterministic).
-// This is the enclosure-only counterpart of childrenAll, which unions all move classes. The live
-// solver never calls this -- graph.cpp expands moves directly and the analysis path goes through
-// childrenAll -- so it exists mainly to let the tests exercise the enclosure path on its own.
+// Every distinct child of `p` reachable by a single enclosure move -- the enclosure-only
+// counterpart of childrenAll. The live solver never calls this (graph.cpp expands moves directly
+// and the analysis path goes through childrenAll); it lets the tests exercise the enclosure path
+// on its own.
 std::vector<Position> enclosureChildren(const Position& p) {
-    const bool special = hasSpecialPoint(p);
-    std::set<std::pair<std::string, int>> seen;
-    std::vector<Position> out;
+    ChildCollector kids(p, p);
     for (std::size_t k = 0; k < p.components.size(); ++k) {
         if (p.components[k].dead)
             continue;
-        for (const auto& mv : enclosureMoves(p.components[k])) {
-            Position child = canonicalize(applyEnclosure(p, k, mv));
-            child.validate();
-            int packed = 0;
-            if (special) {
-                const MoveTag mt{MoveKind::Enclosure, k, mv.region, mv.boundary, mv.mask,
-                                  0, 0, mv.i, mv.j};
-                packed = packMovetypes(specialPointMovetypes(p, edgeTagFromMoveTag(p, mt), child));
-            }
-            if (seen.insert({serialize(child), packed}).second)
-                out.push_back(std::move(child));
-        }
+        for (const auto& mv : enclosureMoves(p.components[k]))
+            kids.add(applyEnclosure(p, k, mv), moveTag(k, mv));
     }
-    return out;
+    return kids.positions();
 }
 
-// Shared join surgery (see applyEnclosureImpl for the src/provenance convention).
-static std::vector<std::pair<Component, CompSrc>>
-applyJoinImpl(const Component& c, const Join& m, const CompSrc* src) {
-    IComp ic = labeled(c, /*allowPseudo=*/false, src);
+// Join surgery on an already-labeled component (see applyEnclosureOn).
+static std::vector<std::pair<Component, CompSrc>> applyJoinOn(LComp ic, const Join& m) {
     if (m.region >= ic.regions.size())
         throw EncodingError("join region index out of range");
-    IRegion& reg = ic.regions[m.region];
+    LRegion& reg = ic.regions[m.region];
     if (m.b1 >= reg.size() || m.b2 >= reg.size())
         throw EncodingError("join boundary index out of range");
     if (m.b1 == m.b2)
         throw EncodingError("join requires two distinct boundaries (use enclosure)");
-    const IWalk w1 = reg[m.b1];
-    const IWalk w2 = reg[m.b2];
+    const LBnd w1 = reg[m.b1];
+    const LBnd w2 = reg[m.b2];
     const int n1 = static_cast<int>(w1.size());
     const int n2 = static_cast<int>(w2.size());
     if (m.i < 0 || m.i >= n1 || m.j < 0 || m.j >= n2)
         throw EncodingError("join endpoint out of range");
 
-    const Item p1 = w1[static_cast<std::size_t>(m.i)];
-    const Item p2 = w2[static_cast<std::size_t>(m.j)];
+    const Slot p1 = w1[static_cast<std::size_t>(m.i)];
+    const Slot p2 = w2[static_cast<std::size_t>(m.j)];
     if (p1.tok == SPOT && n1 != 1)
         throw EncodingError("spot on a multi-token boundary");
     if (p2.tok == SPOT && n2 != 1)
@@ -746,17 +669,17 @@ applyJoinImpl(const Component& c, const Join& m, const CompSrc* src) {
     // joint wrapping the rest of its own boundary (a distal -> scab when nothing is left,
     // handled by chop); scabs/membranes/joint-halves reach full degree and vanish. `open`
     // and `close` bracket the endpoint's own boundary remnant.
-    auto consume = [&](const Item& p, IWalk& open, IWalk& close) {
+    auto consume = [&](const Slot& p, LBnd& open, LBnd& close) {
         switch (p.tok) {
             case SPOT:
-                open = {Item{APPE, -1, -1, p.srcId}};  // spot survives as an appendage
+                open = {Slot{APPE, -1, -1, p.srcId}};  // spot survives as an appendage
                 close = {};
                 break;
             case APPE: {
                 const int jj = ic.nextJoint++;
                 // Appendage survives as a joint wrapping its own remnant; both visits are it.
-                open = {Item{JOINTSTART, -1, jj, p.srcId}};
-                close = {Item{JOINTSTART, -1, jj, p.srcId}};
+                open = {Slot{JOINTSTART, -1, jj, p.srcId}};
+                close = {Slot{JOINTSTART, -1, jj, p.srcId}};
                 break;
             }
             case SCAB:
@@ -764,7 +687,7 @@ applyJoinImpl(const Component& c, const Join& m, const CompSrc* src) {
                 close = {};
                 break;
             case MEMB:
-                deadLabels.insert(p.membLabel);
+                deadLabels.insert(p.label);
                 open = {};
                 close = {};
                 break;
@@ -776,43 +699,43 @@ applyJoinImpl(const Component& c, const Join& m, const CompSrc* src) {
         }
     };
 
-    IWalk e1open, e1close, e2open, e2close;
+    LBnd e1open, e1close, e2open, e2close;
     consume(p1, e1open, e1close);
     consume(p2, e2open, e2close);
 
     // b1 is the connector: rotate it to just after p1 (p1 removed), wrap with p1's
     // brackets. The generated joint g wraps this connector.
-    IWalk brest1;
+    LBnd brest1;
     brest1.reserve(static_cast<std::size_t>(n1 - 1));
     for (int k = 1; k < n1; ++k)
         brest1.push_back(w1[static_cast<std::size_t>((m.i + k) % n1)]);
 
-    IWalk connector = e1open;
+    LBnd connector = e1open;
     connector.insert(connector.end(), brest1.begin(), brest1.end());
     connector.insert(connector.end(), e1close.begin(), e1close.end());
 
     // b2 is the host: keep its own remnant split around p2 (in place, so a joint of b2
     // wrapping p2 correctly wraps the whole splice).
-    IWalk before2(w2.begin(), w2.begin() + m.j);
-    IWalk after2(w2.begin() + m.j + 1, w2.end());
+    LBnd before2(w2.begin(), w2.begin() + m.j);
+    LBnd after2(w2.begin() + m.j + 1, w2.end());
 
     const int gJ = ic.nextJoint++;
-    IWalk merged;
+    LBnd merged;
     merged.insert(merged.end(), before2.begin(), before2.end());
     merged.insert(merged.end(), e2open.begin(), e2open.end());
-    merged.push_back(Item{JOINTSTART, -1, gJ, GEN_SRC});  // g first visit (generated joint)
+    merged.push_back(Slot{JOINTSTART, -1, gJ, GEN_SRC});  // g first visit (generated joint)
     merged.insert(merged.end(), connector.begin(), connector.end());
-    merged.push_back(Item{JOINTSTART, -1, gJ, GEN_SRC});  // g second visit
+    merged.push_back(Slot{JOINTSTART, -1, gJ, GEN_SRC});  // g second visit
     merged.insert(merged.end(), e2close.begin(), e2close.end());
     merged.insert(merged.end(), after2.begin(), after2.end());
 
     // A consumed joint-half takes its partner visit (which now lives in `merged`) along.
-    std::erase_if(merged, [&](const Item& it) {
+    std::erase_if(merged, [&](const Slot& it) {
         return it.jointId >= 0 && deadJoints.count(it.jointId) > 0;
     });
 
     // Replace b1 and b2 with the fused boundary; other boundaries of the region stay.
-    IRegion newReg;
+    LRegion newReg;
     newReg.push_back(std::move(merged));
     for (int b = 0; b < static_cast<int>(reg.size()); ++b)
         if (b != static_cast<int>(m.b1) && b != static_cast<int>(m.b2))
@@ -822,20 +745,20 @@ applyJoinImpl(const Component& c, const Join& m, const CompSrc* src) {
     // Consumed membranes take their partner occurrences (cross-region) with them.
     for (auto& reg2 : ic.regions)
         for (auto& w : reg2)
-            std::erase_if(w, [&](const Item& it) {
-                return it.membLabel >= 0 && deadLabels.count(it.membLabel) > 0;
+            std::erase_if(w, [&](const Slot& it) {
+                return it.label >= 0 && deadLabels.count(it.label) > 0;
             });
 
     return finishComponent(ic);
 }
 
 std::vector<Component> applyJoin(const Component& c, const Join& m) {
-    return stripSrc(applyJoinImpl(c, m, nullptr));
+    return stripSrc(applyJoinOn(labeled(c), m));
 }
 
 std::vector<std::pair<Component, CompSrc>>
 applyJoinTracked(const Component& c, const CompSrc& src, const Join& m) {
-    return applyJoinImpl(c, m, &src);
+    return applyJoinOn(labeled(c, /*allowPseudo=*/false, &src), m);
 }
 
 Position applyJoin(const Position& p, std::size_t comp, const Join& m) {
@@ -876,29 +799,16 @@ std::vector<Join> joinMoves(const Component& c) {
 }
 
 // Every distinct child of `p` reachable by a single join move -- the join-only counterpart of
-// enclosureChildren (see there for the full rationale). Same wrap-canonicalize-validate-dedup over
-// joinMoves + applyJoin; likewise off the solver's hot path and used chiefly by the tests to check
-// the join move class in isolation from childrenAll's union.
+// enclosureChildren (see there).
 std::vector<Position> joinChildren(const Position& p) {
-    const bool special = hasSpecialPoint(p);
-    std::set<std::pair<std::string, int>> seen;
-    std::vector<Position> out;
+    ChildCollector kids(p, p);
     for (std::size_t k = 0; k < p.components.size(); ++k) {
         if (p.components[k].dead)
             continue;
-        for (const auto& mv : joinMoves(p.components[k])) {
-            Position child = canonicalize(applyJoin(p, k, mv));
-            child.validate();
-            int packed = 0;
-            if (special) {
-                const MoveTag mt{MoveKind::Join, k, mv.region, 0, 0, mv.b1, mv.b2, mv.i, mv.j};
-                packed = packMovetypes(specialPointMovetypes(p, edgeTagFromMoveTag(p, mt), child));
-            }
-            if (seen.insert({serialize(child), packed}).second)
-                out.push_back(std::move(child));
-        }
+        for (const auto& mv : joinMoves(p.components[k]))
+            kids.add(applyJoin(p, k, mv), moveTag(k, mv));
     }
-    return out;
+    return kids.positions();
 }
 
 // A movetype-1/2 move: 1-2 special points, each independently resolved to vanish (erased) or
@@ -906,8 +816,7 @@ std::vector<Position> joinChildren(const Position& p) {
 // exactly as any other move. Scab transmutes happen before removals (index-preserving); removals
 // happen in descending-index order per boundary, so an earlier removal never invalidates a later
 // target's index in the same boundary.
-std::vector<Component> applyExternal(const Component& c, const External& m) {
-    IComp ic = labeled(c, /*allowPseudo=*/false);
+static std::vector<Component> applyExternalOn(LComp ic, const External& m) {
 
     std::vector<ExternalTarget> targets{m.first};
     if (m.second.outcome != 0)
@@ -919,10 +828,10 @@ std::vector<Component> applyExternal(const Component& c, const External& m) {
     for (const auto& t : targets) {
         if (t.region >= ic.regions.size())
             throw EncodingError("external region index out of range");
-        const IRegion& reg = ic.regions[t.region];
+        const LRegion& reg = ic.regions[t.region];
         if (t.boundary >= reg.size())
             throw EncodingError("external boundary index out of range");
-        const IWalk& w = reg[t.boundary];
+        const LBnd& w = reg[t.boundary];
         if (t.idx < 0 || static_cast<std::size_t>(t.idx) >= w.size())
             throw EncodingError("external token index out of range");
         if (!isSpecialPoint(w[static_cast<std::size_t>(t.idx)].tok))
@@ -934,7 +843,7 @@ std::vector<Component> applyExternal(const Component& c, const External& m) {
     for (const auto& t : targets)
         if (t.outcome == 2)
             ic.regions[t.region][t.boundary][static_cast<std::size_t>(t.idx)] =
-                Item{SCAB, -1, -1};
+                Slot{SCAB, -1, -1};
 
     std::vector<ExternalTarget> removals;
     for (const auto& t : targets)
@@ -948,11 +857,14 @@ std::vector<Component> applyExternal(const Component& c, const External& m) {
         return a.idx > b.idx;
     });
     for (const auto& t : removals) {
-        IWalk& w = ic.regions[t.region][t.boundary];
+        LBnd& w = ic.regions[t.region][t.boundary];
         w.erase(w.begin() + t.idx);
     }
 
     return stripSrc(finishComponent(ic));
+}
+std::vector<Component> applyExternal(const Component& c, const External& m) {
+    return applyExternalOn(labeled(c), m);
 }
 
 Position applyExternal(const Position& p, std::size_t comp, const External& m) {
@@ -961,49 +873,34 @@ Position applyExternal(const Position& p, std::size_t comp, const External& m) {
     return spliceChild(p, comp, applyExternal(p.components[comp], m));
 }
 
-std::vector<Position> interiorPseudoChildren(const Position& p) {
-    const bool special = hasSpecialPoint(p);
-    std::set<std::pair<std::string, int>> seen;
-    std::vector<Position> out;
-    for (std::size_t k = 0; k < p.components.size(); ++k) {
-        if (p.components[k].dead)
+void forEachMove(const Position& d, const std::function<void(Position&&, const MoveTag&)>& fn,
+                 bool externals) {
+    for (std::size_t k = 0; k < d.components.size(); ++k) {
+        const Component& c = d.components[k];
+        if (c.dead)
             continue;
-        const Component& c = p.components[k];
-        for (std::uint32_t r = 0; r < c.regions.size(); ++r) {
-            for (std::uint32_t b = 0; b < c.regions[r].size(); ++b) {
-                const Bnd& w = c.regions[r][b];
-                for (int pos = 0; pos < static_cast<int>(w.size()); ++pos) {
-                    if (!isPseudo(w[static_cast<std::size_t>(pos)]))
-                        continue;
-                    IComp ic = labeled(c, /*allowPseudo=*/true);
-                    IWalk& tw = ic.regions[r][b];
-                    switch (w[static_cast<std::size_t>(pos)]) {
-                        case DISA:
-                        case HOLL:  // (3q*)=(q*), (4q*)=(q*): the pseudo-point is removed
-                            tw.erase(tw.begin() + pos);
-                            break;
-                        case SPLIT:  // (5q*)=(2q*)
-                            tw[static_cast<std::size_t>(pos)] = Item{SCAB, -1, -1};
-                            break;
-                        default:  // TRIP: (6q*)=(3q*)
-                            tw[static_cast<std::size_t>(pos)] = Item{DISA, -1, -1};
-                            break;
-                    }
-                    Position child = canonicalize(spliceChild(p, k, stripSrc(finishComponent(ic))));
-                    child.validate();
-                    int packed = 0;
-                    if (special) {
-                        const MoveTag mt{MoveKind::InteriorPseudo, k, r, b, 0, 0, 0, pos, 0};
-                        packed =
-                            packMovetypes(specialPointMovetypes(p, edgeTagFromMoveTag(p, mt), child));
-                    }
-                    if (seen.insert({serialize(child), packed}).second)
-                        out.push_back(std::move(child));
-                }
-            }
-        }
+        // Labeled once, on the component's first move; every move's surgery takes its own copy.
+        std::optional<LComp> base;
+        auto fresh = [&]() -> LComp {
+            if (!base)
+                base = labeled(c);
+            return *base;
+        };
+        for (const auto& mv : enclosureMoves(c))
+            fn(spliceChild(d, k, stripSrc(applyEnclosureOn(fresh(), mv))), moveTag(k, mv));
+        for (const auto& mv : joinMoves(c))
+            fn(spliceChild(d, k, stripSrc(applyJoinOn(fresh(), mv))), moveTag(k, mv));
+        if (externals)
+            for (const auto& mv : externalMoves(c))
+                fn(spliceChild(d, k, applyExternalOn(fresh(), mv)), moveTag(k, mv));
     }
-    return out;
+}
+
+std::vector<Position> interiorPseudoChildren(const Position& p) {
+    ChildCollector kids(p, p);
+    forEachInteriorMove(
+        p, [&](Position&& raw, const MoveTag& tag) { kids.add(std::move(raw), tag); });
+    return kids.positions();
 }
 
 // `EdgeTag` carries only the endpoint token types + selfConnect (no structural indices), while
@@ -1075,8 +972,6 @@ static bool positionHasToken(const Position& p, Token tok) {
     return false;
 }
 
-// Movetypes 3/4/5 only (see moves.hpp doc comment) -- 1/2 ("outside the game") are Phase 2b,
-// blocked on the user's mechanic design, and never appear here.
 std::vector<std::pair<Token, int>> specialPointMovetypes(const Position& parent, const EdgeTag& tag,
                                                           const Position& child) {
     std::vector<std::pair<Token, int>> out;
@@ -1152,74 +1047,17 @@ std::vector<External> externalMoves(const Component& c) {
 }
 
 std::vector<std::pair<Position, MoveTag>> childrenAllWithMoveTag(const Position& p) {
-    // Computed up front (rather than where the enclosure/join/external loop used to declare it)
-    // so `add` can use it for every move kind, including InteriorPseudo -- edgeTagFromMoveTag's
-    // InteriorPseudo branch never dereferences its `decompressed` argument, so this is safe to
-    // share; see edgeTagFromMoveTag's doc comment.
     const Position d = p.decompressed();
-    const bool special = hasSpecialPoint(p);
-    std::set<std::pair<std::string, int>> seen;
-    std::vector<std::pair<Position, MoveTag>> out;
-    auto add = [&](Position&& raw, const MoveTag& tag) {
-        Position child = canonicalize(raw);
-        child.validate();
-        int packed = 0;
-        if (special)
-            packed = packMovetypes(specialPointMovetypes(p, edgeTagFromMoveTag(d, tag), child));
-        if (seen.insert({serialize(child), packed}).second)
-            out.emplace_back(std::move(child), tag);
-    };
-
-    for (std::size_t k = 0; k < p.components.size(); ++k) {
-        if (p.components[k].dead)
-            continue;
-        const Component& c = p.components[k];
-        for (std::uint32_t r = 0; r < c.regions.size(); ++r) {
-            for (std::uint32_t b = 0; b < c.regions[r].size(); ++b) {
-                const Bnd& w = c.regions[r][b];
-                for (int pos = 0; pos < static_cast<int>(w.size()); ++pos) {
-                    if (!isPseudo(w[static_cast<std::size_t>(pos)]))
-                        continue;
-                    IComp ic = labeled(c, /*allowPseudo=*/true);
-                    IWalk& tw = ic.regions[r][b];
-                    switch (w[static_cast<std::size_t>(pos)]) {
-                        case DISA:
-                        case HOLL:
-                            tw.erase(tw.begin() + pos);
-                            break;
-                        case SPLIT:
-                            tw[static_cast<std::size_t>(pos)] = Item{SCAB, -1, -1};
-                            break;
-                        default:
-                            tw[static_cast<std::size_t>(pos)] = Item{DISA, -1, -1};
-                            break;
-                    }
-                    MoveTag tag{MoveKind::InteriorPseudo, k, r, b, 0, 0, 0, pos, 0};
-                    add(spliceChild(p, k, stripSrc(finishComponent(ic))), tag);
-                }
-            }
-        }
-    }
-
-    for (std::size_t k = 0; k < d.components.size(); ++k) {
-        if (d.components[k].dead)
-            continue;
-        const Component& c = d.components[k];
-        for (const auto& mv : enclosureMoves(c))
-            add(applyEnclosure(d, k, mv),
-                MoveTag{MoveKind::Enclosure, k, mv.region, mv.boundary, mv.mask, 0, 0, mv.i, mv.j});
-        for (const auto& mv : joinMoves(c))
-            add(applyJoin(d, k, mv),
-                MoveTag{MoveKind::Join, k, mv.region, 0, 0, mv.b1, mv.b2, mv.i, mv.j});
-        for (const auto& mv : externalMoves(c))
-            add(applyExternal(d, k, mv), MoveTag{MoveKind::External, k, 0, 0, 0, 0, 0, 0, 0, mv});
-    }
-    return out;
+    ChildCollector kids(p, d);
+    const auto add = [&](Position&& raw, const MoveTag& tag) { kids.add(std::move(raw), tag); };
+    forEachInteriorMove(p, add);  // on the compressed form
+    forEachMove(d, add);          // enclosures, joins, externals on the decompressed form
+    return std::move(kids.children);
 }
 
 std::vector<Position> childrenAll(const Position& p) {
     std::vector<Position> out;
-    for (auto& [child, tag] : childrenAllTagged(p)) {
+    for (auto& [child, tag] : childrenAllWithMoveTag(p)) {
         (void)tag;
         out.push_back(std::move(child));
     }

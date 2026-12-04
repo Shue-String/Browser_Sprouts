@@ -16,13 +16,13 @@ std::string canonOnly(const std::string& enc);
 std::string canonFullOnly(const std::string& enc);
 
 // Analyze a position for the Position Browser. Parses + canonicalizes `enc`, and if every
-// minimal subposition has lives2() <= 24 (i.e. <= 12 lives), builds the exact game graph rooted
+// minimal subposition has lives2() <= 20 (i.e. <= 10 lives), builds the exact game graph rooted
 // there and returns a JSON blob with: canon, nimber, min/maxMoves, subposCount, the per-subposition
 // nimber breakdown, the play-children (each with its values), and graphMeta for every node in the
 // built graph (so the caller can cache tree metadata and build a reverse parent index).
 //
 // Never throws. A malformed encoding returns {"ok":false,"reason":"parse-error",...}. A position
-// whose largest subposition has 13-16 lives (24 < lives2 <= 32) is not analyzed automatically:
+// whose largest subposition has 11-16 lives (20 < lives2 <= 32) is not analyzed automatically:
 // it returns {"ok":false,"reason":"needs-calculation","canon":...,"maxLives2":...,"quickCanon":...}
 // so the caller can offer the on-demand Calculate buttons. Anything larger (lives2 > 32) returns
 // {"ok":false,"reason":"too-large","canon":...,"maxLives2":...}.
@@ -36,8 +36,9 @@ std::string analyzeFullJson(const std::string& enc);
 
 // On-demand quick-canon nimber, invoked by the "Calculate Nimber" button. Builds the (far smaller)
 // quick-canon graph up to 16 lives and returns {"ok":true,"reason":"quick","canon":...,"nimber":...,
-// "quickCanon":{enc,offset},"quickChildren":[...]}. Only the nimber is exact -- move bounds are not
-// meaningful in quick-canon, so they are omitted. Over 16 lives returns "too-large".
+// "quickCanon":{enc,offset,minMoves,maxMoves},"quickChildren":[...]}. Only the nimber is the
+// position's own: the quickCanon min/maxMoves describe the quick-canon representative's tree, not
+// real game lengths. Over 16 lives returns "too-large".
 std::string analyzeNimberJson(const std::string& enc);
 
 // Enumerate `enc`'s children directly against its LITERAL parsed structure -- unlike analyzeJson,
@@ -67,7 +68,7 @@ std::string childrenTrackedJson(const std::string& enc);
 // joining a DisaPoint straight to a scab in its own region can coincide with self-enclosing its
 // detached-pair region -- only one MoveTag survives analyzeJson's dedup either way). Enumerating
 // enclosureMoves/joinMoves directly and filtering to ones touching the given token sidesteps that
-// entirely -- see collectGenetics.ts's computeLReachable, the caller this exists for. Returns
+// entirely. Not exported to the browser build; reachable through query_position. Returns
 // {"ok":true,"children":[...]} (children's own `move` field is the ORIGINAL Enclosure/Join move
 // that reached them, not re-rooted onto any other position) or {"ok":false,"reason":"bad-move"|
 // "too-large"|"engine-error","message"?:...}.

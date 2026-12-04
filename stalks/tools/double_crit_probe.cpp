@@ -72,13 +72,6 @@ std::string bucketLabel(int mt1, int mt2, char c1, char c2) {
     return "UNMAPPED -- not named in the formula as given";
 }
 
-std::set<Token> distinctSpecialTokens(const std::string& s) {
-    std::set<Token> out;
-    for (char ch : s)
-        if (ch >= 'a' && ch <= 'j') out.insert(charToken(ch));
-    return out;
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {

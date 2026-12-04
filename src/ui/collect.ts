@@ -44,6 +44,7 @@
 
 import { canon, canonFullSync } from '../engine/stalks';
 import { display as bracketDisplay } from './positionBrowser';
+import { escapeHtml } from './html';
 import {
   type AlphaGenome,
   type FourGeneGenome,
@@ -68,7 +69,6 @@ import {
   familyRequiresTChildPlain,
   fmtNimber,
   foldChain,
-  genomeKey,
   isFullGenome,
   nameForShorthand,
   parseGenomeQuery,
@@ -76,7 +76,6 @@ import {
   resolvedFoldName,
   shiftMembraneLetters,
 } from '../model/collectAlpha';
-import genomeDbJson from '../data/collectAlphaGenomes.json';
 
 interface GenomeHit extends PositionRef {
   lives: number;
@@ -125,9 +124,26 @@ interface GenomeDbJson {
   byEnc: Record<string, ByEncHit>;
 }
 
-const GENOME_DB_FILE = genomeDbJson as unknown as GenomeDbJson;
-const GENOME_DB = GENOME_DB_FILE.genomes;
-const BY_ENC = GENOME_DB_FILE.byEnc;
+// The snapshot is 27 MB, so it is fetched on first use (public/collectAlphaGenomes.json) instead of
+// being bundled into the page. Until it arrives -- or if it can't be fetched at all, e.g. the
+// single-file build opened from disk -- both tables are empty: every byEnc lookup already falls
+// back to the engine, and a genome search reports no hits.
+let GENOME_DB: GenomeDbJson['genomes'] = {};
+let BY_ENC: GenomeDbJson['byEnc'] = {};
+let snapshotLoad: Promise<void> | null = null;
+
+/** Fetch the genome snapshot once. Resolves when it is in place (or has failed to load). */
+function loadGenomeSnapshot(): Promise<void> {
+  snapshotLoad ??= fetch('collectAlphaGenomes.json')
+    .then(res => (res.ok ? (res.json() as Promise<GenomeDbJson>) : null))
+    .then(db => {
+      if (!db) return;
+      GENOME_DB = db.genomes;
+      BY_ENC = db.byEnc;
+    })
+    .catch(() => { /* unavailable: lookups fall back to the engine */ });
+  return snapshotLoad;
+}
 
 interface Entry {
   /** Quick-canon bracket-displayed form, with alpha shown as 'α' and a '⊕ 1' suffix when the
@@ -284,10 +300,6 @@ function quickLabel(ref: PositionRef): string {
 
 function fmtSet(vals: number[]): string {
   return vals.length === 0 ? '{}' : '{' + vals.join(', ') + '}';
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 /** CSS class for a genome-string segment at nesting `depth` -- 0 (the position's own R/D/L/Z) is
@@ -789,6 +801,7 @@ async function loadGenome(raw: string, explicitName?: string): Promise<void> {
   // name (null) -- the Bypass column just stays hidden either way.
   searchedGenomeName = explicitName ?? GENOME_NAMES[parsed.key] ?? null;
 
+  await loadGenomeSnapshot();
   const hits = GENOME_DB[parsed.key];
   if (!hits || hits.length === 0) {
     status = `No positions with genome ${parsed.key} found.`;
@@ -1159,6 +1172,7 @@ export async function buildPaperGenomeTable(
   enc: string,
   bypassTargets?: ReadonlyMap<string, string>,
 ): Promise<{ latex: string; name: string }> {
+  await loadGenomeSnapshot(); // T-children it covers resolve without an engine call
   const fresh = await computeAlphaGenome(enc);
   if (!fresh) throw new Error("couldn't re-analyze this position for export");
   const { position, genome } = fresh;
@@ -1525,15 +1539,12 @@ function render(): void {
   renderCollections();
 }
 
-// Referenced only to keep genomeKey linked from this module's public surface for callers that may
-// want to build a query string programmatically (e.g. clicking a genome elsewhere in the app).
-export { genomeKey };
-
 /** Wire the search input once; safe to call multiple times (each open just re-renders). */
 export function initCollect(): void {
   if (wired) { render(); return; }
   wired = true;
   loadHistory();
+  void loadGenomeSnapshot().then(scheduleRender);
 
   const quickToggle = document.getElementById('collect-tog-quick') as HTMLInputElement;
   quickGenome = quickToggle.checked;

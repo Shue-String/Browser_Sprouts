@@ -4,9 +4,12 @@
 
 #include "boundary.hpp"
 #include "encoding.hpp"
+#include "labeled.hpp"
 #include "unionfind.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <map>
@@ -19,206 +22,18 @@ namespace stalks {
 
 namespace {
 
-// ---------------------------------------------------------------------------
-// Labeled working form: each membrane carries the shared identity of its pairing
-// (`label`), each joint visit carries its pair identity (`jointId`); 7/8 are re-derived
-// on emit so the boundary can be freely rotated. Non-membrane, non-joint tokens (spots,
-// appendages, scabs, and compressed pseudo-points) are stored as their token. Pairings
-// are re-derived from labels on emit, so surgery never has to remap occ indices.
-// ---------------------------------------------------------------------------
-struct Slot {
-    Token tok = 0;
-    int label = -1;    // membrane pairing id (>= 0); -1 otherwise
-    int jointId = -1;  // joint pair id (>= 0); -1 otherwise
-    // Provenance tag (see Item::srcId in moves.cpp): opaque caller id carried through the whole
-    // canonicalization (rotation/reversal/region-boundary reorder/relabel) so the winning layout
-    // can report which parent vertex each canonical token descends from. Invisible to every key/
-    // emit/signature path here (structKey, emitChunk, sigOf, agnosticBnd all read only
-    // tok/label/jointId), so it cannot change the canonical form. Default -1 (untracked path).
-    int srcId = -1;
-};
-using LBnd = std::vector<Slot>;
-using LRegion = std::vector<LBnd>;
-struct LComp {
-    std::vector<LRegion> regions;
-};
-
-// `src` (null in the untracked path) stamps each Slot's provenance from a CompSrc parallel to
-// c.regions; see moves.hpp CompSrc / Slot::srcId. srcId is invisible to every key/emit path, so
-// the untracked canonical output is unaffected.
-LComp toLabeled(const Component& c, const CompSrc* src = nullptr) {
-    const auto idx = c.pairIndex();
-    int nextFree = static_cast<int>(c.pairings.size());
-    int nextJoint = 0;
-    LComp lc;
-    lc.regions.resize(c.regions.size());
-    for (std::size_t r = 0; r < c.regions.size(); ++r) {
-        lc.regions[r].resize(c.regions[r].size());
-        for (std::size_t b = 0; b < c.regions[r].size(); ++b) {
-            const Bnd& w = c.regions[r][b];
-            std::vector<int> jointAt(w.size(), -1);
-            for (const auto& [open, close] : jointPairs(w)) {
-                jointAt[static_cast<std::size_t>(open)] = nextJoint;
-                jointAt[static_cast<std::size_t>(close)] = nextJoint;
-                ++nextJoint;
-            }
-            LBnd lb;
-            lb.reserve(w.size());
-            std::uint32_t occ = 0;
-            for (std::size_t k = 0; k < w.size(); ++k) {
-                Slot s;
-                s.tok = w[k];
-                if (src)
-                    s.srcId = (*src)[r][b][k];
-                if (w[k] == MEMB) {
-                    const int pi = idx[r][b][occ++];
-                    s.label = (pi >= 0) ? pi : nextFree++;
-                } else if (isJoint(w[k])) {
-                    s.jointId = jointAt[k];
-                }
-                lb.push_back(s);
-            }
-            lc.regions[r][b] = std::move(lb);
-        }
-    }
-    return lc;
-}
-
-// `srcOut` (null in the untracked path) receives the provenance parallel to the emitted tokens
-// (fromLabeled emits exactly one token per Slot, so the walk is 1:1 with out.regions).
-Component fromLabeled(const LComp& lc, CompSrc* srcOut = nullptr) {
-    Component out;
-    std::map<int, std::vector<MRef>> byLabel;
-    out.regions.resize(lc.regions.size());
-    if (srcOut)
-        srcOut->assign(lc.regions.size(), {});
-    for (std::uint32_t r = 0; r < lc.regions.size(); ++r) {
-        out.regions[r].resize(lc.regions[r].size());
-        if (srcOut)
-            (*srcOut)[r].resize(lc.regions[r].size());
-        for (std::uint32_t b = 0; b < lc.regions[r].size(); ++b) {
-            Bnd w;
-            std::map<int, bool> seenJoint;
-            std::uint32_t occ = 0;
-            std::vector<int> bsrc;
-            for (const Slot& s : lc.regions[r][b]) {
-                if (s.label >= 0) {
-                    w.push_back(MEMB);
-                    byLabel[s.label].push_back({r, b, occ++});
-                } else if (s.jointId >= 0) {
-                    const bool first = seenJoint.emplace(s.jointId, true).second;
-                    w.push_back(first ? JOINTSTART : JOINTEND);
-                } else {
-                    w.push_back(s.tok);
-                }
-                if (srcOut)
-                    bsrc.push_back(s.srcId);
-            }
-            out.regions[r][b] = std::move(w);
-            if (srcOut)
-                (*srcOut)[r][b] = std::move(bsrc);
-        }
-    }
-    for (const auto& [label, refs] : byLabel) {
-        if (refs.size() == 2)
-            out.pairings.push_back({refs[0], refs[1]});
-        else if (refs.size() != 1)
-            throw EncodingError("recompress: membrane label with wrong occurrence count");
-    }
-    return out;
-}
-
-// ---------------------------------------------------------------------------
-// Cleanup on the decompressed working form (the same rules as the move engine's
-// finishComponent, applied here so that decompressing a compressed position reduces any
-// degeneracies it hid -- most importantly a lone DisaPoint region ["3"], which decompresses
-// to a lone membrane and must decay to two scabs). Chop adjacent joints, drop empties,
-// decay a lone-membrane region (region dies, partner occurrence becomes a scab in place),
-// and kill an isolated lone scab. Iterated to a fixpoint.
-// ---------------------------------------------------------------------------
-bool chopLB(LBnd& b) {
-    bool changed = false;
-    bool again = true;
-    while (again) {
-        again = false;
-        const int n = static_cast<int>(b.size());
-        std::map<int, std::pair<int, int>> visits;
-        for (int k = 0; k < n; ++k)
-            if (b[static_cast<std::size_t>(k)].jointId >= 0) {
-                auto [it, ins] = visits.try_emplace(b[static_cast<std::size_t>(k)].jointId,
-                                                    std::make_pair(k, -1));
-                if (!ins)
-                    it->second.second = k;
-            }
-        for (const auto& [id, pq] : visits) {
-            const auto [p, q] = pq;
-            if (q < 0)
-                continue;
-            if (q == p + 1 || (p == 0 && q == n - 1)) {
-                // Distal's two visits are one vertex; the surviving scab keeps its srcId.
-                const int keepSrc = b[static_cast<std::size_t>(p)].srcId;
-                b.erase(b.begin() + q);
-                b[static_cast<std::size_t>(p)] = Slot{SCAB, -1, -1, keepSrc};
-                again = changed = true;
-                break;
-            }
-        }
-    }
-    return changed;
-}
-
-void cleanupLC(LComp& c) {
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (auto& reg : c.regions)
-            for (auto& b : reg)
-                if (chopLB(b))
-                    changed = true;
-        for (auto& reg : c.regions) {
-            const auto before = reg.size();
-            std::erase_if(reg, [](const LBnd& b) { return b.empty(); });
-            if (reg.size() != before)
-                changed = true;
-        }
-        {
-            const auto before = c.regions.size();
-            std::erase_if(c.regions, [](const LRegion& r) { return r.empty(); });
-            if (c.regions.size() != before)
-                changed = true;
-        }
-        for (std::size_t r = 0; r < c.regions.size(); ++r) {
-            if (c.regions[r].size() != 1 || c.regions[r][0].size() != 1)
-                continue;
-            const Slot s = c.regions[r][0][0];
-            if (s.tok == SCAB && s.label < 0) {  // isolated: dead
-                c.regions.erase(c.regions.begin() + static_cast<long long>(r));
-                changed = true;
-                break;
-            }
-            if (s.label >= 0) {  // lone membrane: decay
-                const int lbl = s.label;
-                c.regions.erase(c.regions.begin() + static_cast<long long>(r));
-                for (auto& reg2 : c.regions)
-                    for (auto& b2 : reg2)
-                        for (auto& s2 : b2)
-                            if (s2.label == lbl) {
-                                s2.tok = SCAB;
-                                s2.label = -1;
-                            }
-                changed = true;
-                break;
-            }
-        }
-    }
-}
+// The labeled working form (Slot / LComp, toLabeled / fromLabeled, cleanup) is shared with the
+// move engine -- see labeled.hpp. Unlike a move's cleanup, canonicalization leaves an isolated
+// special point in place (specialsDie = false): reducing a decompressed position only has to
+// collapse the degeneracies decompression can expose -- most importantly a lone DisaPoint region
+// ["3"], which decompresses to a lone membrane and must decay to two scabs.
 
 // Decompress a component and clean it up to a stable decompressed form.
 Component reduceDecompressed(const Component& c) {
     if (c.dead)
         return c;
     LComp lc = toLabeled(c.decompressed());
-    cleanupLC(lc);
+    cleanup(lc, /*specialsDie=*/false);
     return fromLabeled(lc);
 }
 
@@ -231,7 +46,7 @@ Component reduceDecompressedTracked(const Component& c, const CompSrc& src, Comp
         return c;
     }
     LComp lc = toLabeled(c, &src);
-    cleanupLC(lc);
+    cleanup(lc, /*specialsDie=*/false);
     return fromLabeled(lc, &srcOut);
 }
 
@@ -293,20 +108,6 @@ RegionInfo regionInfo(const LComp& lc, int r) {
     return ri;
 }
 
-// The region index of the other occurrence of `label` (validate guarantees it is a
-// different region). Returns -1 if not found.
-int partnerRegion(const LComp& lc, int label, int hostRegion) {
-    for (int r = 0; r < static_cast<int>(lc.regions.size()); ++r) {
-        if (r == hostRegion)
-            continue;
-        for (const auto& b : lc.regions[static_cast<std::size_t>(r)])
-            for (const Slot& s : b)
-                if (s.label == label)
-                    return r;
-    }
-    return -1;
-}
-
 // Labels of the run of `len` cyclically consecutive slots starting at `sp`, if they are
 // all membranes and the positions are distinct; empty otherwise.
 std::vector<int> runLabels(const LBnd& b, int sp, int len) {
@@ -358,7 +159,33 @@ int otherMembraneLabel(const RegionInfo& ri, int except) {
 std::vector<Component> allCompressions(const Component& c, bool disapoints) {
     std::vector<Component> out;
     const LComp lc = toLabeled(c);
-    for (int hr = 0; hr < static_cast<int>(lc.regions.size()); ++hr) {
+    const int R = static_cast<int>(lc.regions.size());
+
+    // Per-region totals and, per membrane label, the (up to two) regions holding it. Both are
+    // consulted for every membrane slot below, so they are gathered in one pass up front.
+    std::vector<RegionInfo> info;
+    info.reserve(lc.regions.size());
+    std::vector<std::array<int, 2>> regionsOf(static_cast<std::size_t>(lc.nextLabel), {-1, -1});
+    for (int r = 0; r < R; ++r) {
+        info.push_back(regionInfo(lc, r));
+        for (int l : info.back().membLabels) {
+            auto& held = regionsOf[static_cast<std::size_t>(l)];
+            (held[0] < 0 ? held[0] : held[1]) = r;
+        }
+    }
+    // The region holding the other occurrence of `label` (validate guarantees it is not `hr`
+    // itself), or -1 for an unpaired membrane.
+    auto partnerRegion = [&](int label, int hr) {
+        const auto& held = regionsOf[static_cast<std::size_t>(label)];
+        if (held[0] >= 0 && held[0] != hr)
+            return held[0];
+        if (held[1] >= 0 && held[1] != hr)
+            return held[1];
+        return -1;
+    };
+    auto regionOf = [&](int r) -> const RegionInfo& { return info[static_cast<std::size_t>(r)]; };
+
+    for (int hr = 0; hr < R; ++hr) {
         for (int hb = 0; hb < static_cast<int>(lc.regions[static_cast<std::size_t>(hr)].size());
              ++hb) {
             const LBnd& b = lc.regions[static_cast<std::size_t>(hr)][static_cast<std::size_t>(hb)];
@@ -369,10 +196,9 @@ std::vector<Component> allCompressions(const Component& c, bool disapoints) {
 
                 // Triplet: three consecutive membranes -> one region of exactly three.
                 if (const auto r3 = runLabels(b, sp, 3); !r3.empty()) {
-                    const int I = partnerRegion(lc, r3[0], hr);
-                    if (I >= 0 && partnerRegion(lc, r3[1], hr) == I &&
-                        partnerRegion(lc, r3[2], hr) == I) {
-                        const RegionInfo ri = regionInfo(lc, I);
+                    const int I = partnerRegion(r3[0], hr);
+                    if (I >= 0 && partnerRegion(r3[1], hr) == I && partnerRegion(r3[2], hr) == I) {
+                        const RegionInfo& ri = regionOf(I);
                         if (ri.total == 3 && ri.membranes == 3)
                             out.push_back(applyCompress(lc, hr, hb, sp, 3, TRIP, {I}));
                     }
@@ -380,15 +206,15 @@ std::vector<Component> allCompressions(const Component& c, bool disapoints) {
 
                 // Two consecutive membranes: hollow (shared interior) or split.
                 if (const auto r2 = runLabels(b, sp, 2); !r2.empty()) {
-                    const int I1 = partnerRegion(lc, r2[0], hr);
-                    const int I2 = partnerRegion(lc, r2[1], hr);
+                    const int I1 = partnerRegion(r2[0], hr);
+                    const int I2 = partnerRegion(r2[1], hr);
                     if (I1 >= 0 && I1 == I2) {
-                        const RegionInfo ri = regionInfo(lc, I1);
+                        const RegionInfo& ri = regionOf(I1);
                         if (ri.total == 2 && ri.membranes == 2)
                             out.push_back(applyCompress(lc, hr, hb, sp, 2, HOLL, {I1}));
                     } else if (I1 >= 0 && I2 >= 0) {
-                        const RegionInfo ri1 = regionInfo(lc, I1);
-                        const RegionInfo ri2 = regionInfo(lc, I2);
+                        const RegionInfo& ri1 = regionOf(I1);
+                        const RegionInfo& ri2 = regionOf(I2);
                         if (ri1.total == 2 && ri1.membranes == 2 && ri2.total == 2 &&
                             ri2.membranes == 2) {
                             const int lx1 = otherMembraneLabel(ri1, r2[0]);
@@ -403,9 +229,9 @@ std::vector<Component> allCompressions(const Component& c, bool disapoints) {
                 // that membrane (the interior may be "2A" or "2","A").
                 if (disapoints) {
                     const int L = b[static_cast<std::size_t>(sp)].label;
-                    const int I = partnerRegion(lc, L, hr);
+                    const int I = partnerRegion(L, hr);
                     if (I >= 0) {
-                        const RegionInfo ri = regionInfo(lc, I);
+                        const RegionInfo& ri = regionOf(I);
                         if (ri.total == 2 && ri.membranes == 1 && ri.scabs == 1)
                             out.push_back(applyCompress(lc, hr, hb, sp, 1, DISA, {I}));
                     }
@@ -476,23 +302,6 @@ std::string pad4(std::size_t n) {
     return std::string(s.size() < 4 ? 4 - s.size() : 0, '0') + s;
 }
 std::string numKey(const std::string& s) { return pad4(s.size()) + ":" + s; }
-
-// A boundary's token form with every membrane made agnostic (9); joints are re-emitted in
-// first-seen order, matching how boundary.cpp reasons about rotations.
-Bnd agnosticBnd(const LBnd& lb) {
-    Bnd out;
-    out.reserve(lb.size());
-    std::map<int, bool> seenJoint;
-    for (const Slot& s : lb) {
-        if (s.label >= 0)
-            out.push_back(MEMB);
-        else if (s.jointId >= 0)
-            out.push_back(seenJoint.emplace(s.jointId, true).second ? JOINTSTART : JOINTEND);
-        else
-            out.push_back(s.tok);
-    }
-    return out;
-}
 
 // A boundary with no membrane pairing and no joint (label < 0 and jointId < 0 on every slot) --
 // e.g. a bare SPOT/SCAB/HOLL/DISA/SPLIT/TRIP token, or any other memb/joint-free content -- carries
@@ -597,7 +406,7 @@ double candidateCap() {
 // add overhead there; the factorial blow-up on symmetric positions has a large space, so gating
 // on it confines the machinery to where it pays. STALKS_CANON_ORBIT overrides: "0" disables
 // pruning entirely (A/B against the un-pruned search / odometer / brute); a positive value sets
-// the threshold ("1" forces pruning on for essentially any branching search, used by tests).
+// the threshold ("1" forces pruning on for essentially any branching search).
 // Pruning only ever skips a branch provably automorphic to one already explored, so the canonical
 // form is identical whatever the threshold.
 double orbitThreshold() {
@@ -677,18 +486,35 @@ Component canonMinimal(const Component& c0, bool slackOff, bool recompressFirst 
                 if (s.label >= 0)
                     ++labelCount[static_cast<std::size_t>(s.label)];
 
-    auto regionAgKey = [&](std::size_t r, bool reversed) {
+    // The agnostic (every membrane a 9) canonical rotation of each boundary in both orientations:
+    // its value string and every shift achieving it. It depends only on the boundary and its
+    // orientation, so it is computed once here and shared by the orientation test just below and
+    // by every reversal mask's layout search.
+    struct BndRot {
+        std::string val;
+        std::vector<int> shifts;
+    };
+    std::vector<std::vector<std::array<BndRot, 2>>> rot(R);
+    for (std::size_t r = 0; r < R; ++r) {
+        rot[r].resize(base.regions[r].size());
+        for (std::size_t b = 0; b < base.regions[r].size(); ++b)
+            for (std::size_t rev = 0; rev < 2; ++rev) {
+                LBnd lb = base.regions[r][b];
+                if (rev)
+                    std::reverse(lb.begin(), lb.end());
+                CanonRotation cr = canonicalRotationShifts(emitBnd(lb));
+                BndRot& br = rot[r][b][rev];
+                br.val.reserve(cr.canon.size());
+                for (Token t : cr.canon)
+                    br.val.push_back(tokenChar(t));
+                br.shifts = std::move(cr.shifts);
+            }
+    }
+
+    auto regionAgKey = [&](std::size_t r, std::size_t rev) {
         std::vector<std::string> vals;
-        for (const auto& b : base.regions[r]) {
-            LBnd lb = b;
-            if (reversed)
-                std::reverse(lb.begin(), lb.end());
-            const Bnd ab = agnosticBnd(lb);
-            std::string s;
-            for (Token t : canonicalRotation(ab))
-                s.push_back(tokenChar(t));
-            vals.push_back(numKey(s));
-        }
+        for (const auto& br : rot[r])
+            vals.push_back(numKey(br[rev].val));
         std::sort(vals.begin(), vals.end());
         return vals;
     };
@@ -696,8 +522,8 @@ Component canonMinimal(const Component& c0, bool slackOff, bool recompressFirst 
     std::uint32_t forcedMask = 0;
     std::vector<std::size_t> freeRegions;
     for (std::size_t r = 0; r < R; ++r) {
-        const auto fwd = regionAgKey(r, false);
-        const auto rev = regionAgKey(r, true);
+        const auto fwd = regionAgKey(r, 0);
+        const auto rev = regionAgKey(r, 1);
         if (rev < fwd)
             forcedMask |= (1u << r);
         else if (fwd == rev)
@@ -713,6 +539,18 @@ Component canonMinimal(const Component& c0, bool slackOff, bool recompressFirst 
             revMasks.push_back(m);
         }
     } else {
+        // More symmetric regions than there are orientation subsets worth enumerating: only the
+        // forced orientations are searched, so the result may not be the true minimum. No real
+        // position is expected to get here -- say so loudly (once) if one ever does.
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            std::fprintf(stderr,
+                         "STALKS CANON WARNING: %zu orientation-symmetric regions (limit 16) in one "
+                         "subposition; their orientations were NOT searched, so its canonical form "
+                         "may not be minimal. Position: %s\n",
+                         freeRegions.size(), serialize(c).c_str());
+        }
         revMasks = {forcedMask};
     }
 
@@ -723,26 +561,22 @@ Component canonMinimal(const Component& c0, bool slackOff, bool recompressFirst 
                 for (auto& b : lc.regions[r])
                     std::reverse(b.begin(), b.end());
 
-        // Per-boundary: agnostic canonical value string and the shifts achieving it. In
-        // brute mode every rotation is a candidate (reference implementation, no pruning).
+        // Per-boundary: agnostic canonical value string and the shifts achieving it (see `rot`).
+        // In brute mode every rotation is a candidate (reference implementation, no pruning).
         std::vector<std::vector<std::string>> agVal(R);
         std::vector<std::vector<std::vector<int>>> shifts(R);
         for (std::size_t r = 0; r < R; ++r) {
+            const std::size_t rev = (revMask >> r) & 1u;
             agVal[r].resize(lc.regions[r].size());
             shifts[r].resize(lc.regions[r].size());
             for (std::size_t b = 0; b < lc.regions[r].size(); ++b) {
-                const Bnd ab = agnosticBnd(lc.regions[r][b]);
-                Bnd canon = canonicalRotation(ab);
-                std::string s;
-                for (Token t : canon)
-                    s.push_back(tokenChar(t));
-                agVal[r][b] = std::move(s);
+                agVal[r][b] = rot[r][b][rev].val;
                 if (brute) {
                     std::vector<int> all(lc.regions[r][b].size());
                     std::iota(all.begin(), all.end(), 0);
                     shifts[r][b] = std::move(all);
                 } else {
-                    shifts[r][b] = canonicalShifts(ab);
+                    shifts[r][b] = rot[r][b][rev].shifts;
                 }
             }
         }
@@ -1258,44 +1092,12 @@ std::string structKey(const Component& c) {
     return k;
 }
 
-// Split a component into its pairing-connected pieces (the minimal subpositions). The
-// piece containing the lowest original region index comes first (order is re-derived by
-// canonicalize's final sort anyway).
-std::vector<Component> splitMinimal(const Component& c) {
+// Split a component into its pairing-connected pieces (the minimal subpositions), each paired
+// with the matching slice of `src` (empty when `src` is null). Piece order is deterministic but
+// not meaningful; canonicalize's final sort re-derives it.
+std::vector<std::pair<Component, CompSrc>> splitMinimal(const Component& c, const CompSrc* src) {
     if (c.dead)
-        return {c};
-    const std::size_t n = c.regions.size();
-    UnionFind uf(n);
-    for (const auto& [a, b] : c.pairings)
-        uf.unite(static_cast<int>(a.region), static_cast<int>(b.region));
-
-    std::map<int, std::vector<std::uint32_t>> groups;
-    for (std::uint32_t r = 0; r < n; ++r)
-        groups[uf.find(static_cast<int>(r))].push_back(r);
-
-    std::vector<Component> out;
-    for (auto& [_, regs] : groups) {
-        Component piece;
-        std::map<std::uint32_t, std::uint32_t> remap;
-        for (std::uint32_t nr = 0; nr < regs.size(); ++nr) {
-            remap[regs[nr]] = nr;
-            piece.regions.push_back(c.regions[regs[nr]]);
-        }
-        for (const auto& [a, b] : c.pairings)
-            if (remap.count(a.region))
-                piece.pairings.push_back({{remap[a.region], a.boundary, a.occ},
-                                          {remap[b.region], b.boundary, b.occ}});
-        out.push_back(std::move(piece));
-    }
-    return out;
-}
-
-// Tracked split: as splitMinimal but the parallel CompSrc `src` is regrouped in lockstep, so each
-// piece comes with its own provenance parallel to that piece's regions.
-std::vector<std::pair<Component, CompSrc>>
-splitMinimalTracked(const Component& c, const CompSrc& src) {
-    if (c.dead)
-        return {{c, src}};
+        return {{c, src ? *src : CompSrc{}}};
     const std::size_t n = c.regions.size();
     UnionFind uf(n);
     for (const auto& [a, b] : c.pairings)
@@ -1306,19 +1108,20 @@ splitMinimalTracked(const Component& c, const CompSrc& src) {
         groups[uf.find(static_cast<int>(r))].push_back(r);
 
     std::vector<std::pair<Component, CompSrc>> out;
-    for (auto& [_, regs] : groups) {
+    std::vector<std::uint32_t> newIndex(n, 0);
+    for (auto& [root, regs] : groups) {
         Component piece;
         CompSrc psrc;
-        std::map<std::uint32_t, std::uint32_t> remap;
         for (std::uint32_t nr = 0; nr < regs.size(); ++nr) {
-            remap[regs[nr]] = nr;
+            newIndex[regs[nr]] = nr;
             piece.regions.push_back(c.regions[regs[nr]]);
-            psrc.push_back(src[regs[nr]]);
+            if (src)
+                psrc.push_back((*src)[regs[nr]]);
         }
         for (const auto& [a, b] : c.pairings)
-            if (remap.count(a.region))
-                piece.pairings.push_back({{remap[a.region], a.boundary, a.occ},
-                                          {remap[b.region], b.boundary, b.occ}});
+            if (uf.find(static_cast<int>(a.region)) == root)
+                piece.pairings.push_back({{newIndex[a.region], a.boundary, a.occ},
+                                          {newIndex[b.region], b.boundary, b.occ}});
         out.emplace_back(std::move(piece), std::move(psrc));
     }
     return out;
@@ -1342,8 +1145,14 @@ namespace {
 // a real Quick-mode GameGraph build: n=5 25.9s -> 14.7s (-43%), n=6 ~541s -> 356s (-34%); verified
 // byte-identical output both sizes (515/515 stalks_tests, n=5 and n=6 quick-reduction mileage CSVs
 // unchanged).
-std::unordered_map<std::string, Component>& canonMinimalCache() {
-    static std::unordered_map<std::string, Component> cache;
+// A canonical minimal subposition with its structKey, which orders it among its siblings.
+struct CanonPiece {
+    Component comp;
+    std::string key;
+};
+
+std::unordered_map<std::string, CanonPiece>& canonMinimalCache() {
+    static std::unordered_map<std::string, CanonPiece> cache;
     return cache;
 }
 
@@ -1361,8 +1170,7 @@ std::string canonMinimalCacheKey(bool structural, bool slackOff, bool brute, boo
 
 Position canonicalizeImpl(const Position& p, bool slackOff, bool compressed, bool brute = false,
                           bool structural = true) {
-    std::vector<Component> minimals;
-    bool anyLive = false;
+    std::vector<CanonPiece> minimals;
     for (const auto& comp : p.components) {
         if (comp.dead)
             continue;
@@ -1371,33 +1179,32 @@ Position canonicalizeImpl(const Position& p, bool slackOff, bool compressed, boo
         // requested level (structural Hollow/Split/Triplet, or full incl. DisaPoints), or not
         // at all for the decompressed graph.
         const Component reduced = reduceDecompressed(comp);
-        for (auto& piece : splitMinimal(reduced)) {
+        for (auto& [piece, pieceSrc] : splitMinimal(reduced, nullptr)) {
+            (void)pieceSrc;
             auto& cache = canonMinimalCache();
             const std::string key = canonMinimalCacheKey(structural, slackOff, brute, compressed, piece);
-            const auto it = cache.find(key);
-            if (it != cache.end()) {
-                minimals.push_back(it->second);
-            } else {
+            auto it = cache.find(key);
+            if (it == cache.end()) {
                 Component result =
                     canonMinimal(piece, slackOff, /*recompressFirst=*/compressed, brute, structural);
-                minimals.push_back(result);
-                cache.emplace(key, std::move(result));
+                std::string order = structKey(result);
+                it = cache.emplace(key, CanonPiece{std::move(result), std::move(order)}).first;
             }
-            anyLive = true;
+            minimals.push_back(it->second);
         }
     }
     Position out;
-    if (!anyLive) {
+    if (minimals.empty()) {
         Component dead;
         dead.dead = true;
         out.components.push_back(std::move(dead));
         return out;
     }
     std::sort(minimals.begin(), minimals.end(),
-              [](const Component& a, const Component& b) {
-                  return structKey(a) < structKey(b);
-              });
-    out.components = std::move(minimals);
+              [](const CanonPiece& a, const CanonPiece& b) { return a.key < b.key; });
+    out.components.reserve(minimals.size());
+    for (auto& m : minimals)
+        out.components.push_back(std::move(m.comp));
     return out;
 }
 
@@ -1423,6 +1230,7 @@ TrackedCanon canonicalizeDecompressedTracked(const TrackedCanon& in) {
     struct M {
         Component comp;
         CompSrc src;
+        std::string key;  // structKey(comp)
     };
     std::vector<M> minimals;
     for (std::size_t i = 0; i < in.pos.components.size(); ++i) {
@@ -1431,12 +1239,13 @@ TrackedCanon canonicalizeDecompressedTracked(const TrackedCanon& in) {
             continue;
         CompSrc reducedSrc;
         const Component reduced = reduceDecompressedTracked(comp, in.src[i], reducedSrc);
-        for (auto& [piece, pieceSrc] : splitMinimalTracked(reduced, reducedSrc)) {
+        for (auto& [piece, pieceSrc] : splitMinimal(reduced, &reducedSrc)) {
             CompSrc canonSrc;
             Component canon =
                 canonMinimal(piece, /*slackOff=*/false, /*recompressFirst=*/false, /*brute=*/false,
                              /*structural=*/true, &pieceSrc, &canonSrc);
-            minimals.push_back({std::move(canon), std::move(canonSrc)});
+            std::string key = structKey(canon);
+            minimals.push_back({std::move(canon), std::move(canonSrc), std::move(key)});
         }
     }
     TrackedCanon out;
@@ -1447,7 +1256,7 @@ TrackedCanon canonicalizeDecompressedTracked(const TrackedCanon& in) {
         return out;
     }
     std::sort(minimals.begin(), minimals.end(),
-              [](const M& a, const M& b) { return structKey(a.comp) < structKey(b.comp); });
+              [](const M& a, const M& b) { return a.key < b.key; });
     for (auto& m : minimals)
         out.push_back(std::move(m.comp), std::move(m.src));
     return out;

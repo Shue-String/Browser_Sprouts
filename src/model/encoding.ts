@@ -28,7 +28,8 @@
 
 import type { GameState, VertexId, RegionId, EdgeId } from './types';
 import { VertexType } from './types';
-import { MoveKind, canonSync, canonicalizeTrackedProvenanceSync, type MoveInfo } from '../engine/stalks';
+import type { ResolvedMove } from './moveCodeParse';
+import { MoveKind, canon, canonSync, canonicalizeTrackedProvenanceSync, type MoveInfo } from '../engine/stalks';
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -79,13 +80,30 @@ export function encodePositionDecompressed(state: GameState): EncodingResult {
   return buildEncoding(state, false);
 }
 
-function buildEncoding(state: GameState, compress: boolean): EncodingResult {
-  // 1. Classify every vertex using full region-aware logic (pseudo-vertices excluded)
+/** Every real vertex's classification (classifyVertexFull); pseudo-vertices are left out. */
+export function classifyAllVertices(state: GameState): Map<VertexId, VertexType> {
   const types = new Map<VertexId, VertexType>();
   for (const v of state.vertices.values()) {
     if (v.isPseudo) continue;
     types.set(v.id, classifyVertexFull(v.id, state));
   }
+  return types;
+}
+
+/**
+ * Canonical identity of a board, comparable with canon() of an engine child's `enc`. Goes through
+ * the engine's canon of the DECOMPRESSED encoding: encodePosition's DisaPoint compression ('3') is
+ * lossy (two distinct positions can compress alike), and the engine's text is bracketless ASCII, so
+ * neither raw string compares. The encoder's empty string for a fully dead board is the engine's "N".
+ */
+export async function stateCanon(state: GameState): Promise<string> {
+  const text = encodePositionDecompressed(state).text;
+  return text === '' ? 'N' : canon(text);
+}
+
+function buildEncoding(state: GameState, compress: boolean): EncodingResult {
+  // 1. Classify every vertex using full region-aware logic (pseudo-vertices excluded)
+  const types = classifyAllVertices(state);
 
   // 2. Assign A–Z letters to membrane vertices in traversal order
   const membraneLetters = assignMembraneLetters(state, types);
@@ -130,8 +148,7 @@ function availableCount(regionId: RegionId, excludeVid: VertexId, state: GameSta
 
 /**
  * Fully classify a vertex, using region data for degree-2 vertices.
- * This is the authoritative classification used during encoding; the stored
- * v.type is only a cached approximation updated after each move.
+ * This is the one classification there is: nothing is stored on the vertex.
  */
 export function classifyVertexFull(vid: VertexId, state: GameState): VertexType {
   const v = state.vertices.get(vid);
@@ -270,7 +287,6 @@ interface Token {
 }
 
 interface RegionRepr {
-  originalId: RegionId;
   subposIdx: number;
   boundaries: Token[][];
   deleted: boolean;
@@ -328,7 +344,6 @@ function buildRegionReprs(
     }
 
     reprs.push({
-      originalId: region.id,
       subposIdx: regionToSubpos.get(region.id) ?? 0,
       boundaries,
       deleted: false,
@@ -620,29 +635,6 @@ function tokenSortChar(t: Token): string {
 }
 
 /**
- * Key for CHOOSING a boundary's canonical ROTATION: the concrete symbol string,
- * membranes included as their assigned letters. Unlike the membrane-agnostic
- * boundaryKey (which ties across every rotation of an all-membrane boundary and so
- * can't distinguish them — the old bug that left rotation 0 / the traversal start
- * arbitrary), this key distinguishes every rotation. Within a single boundary each
- * membrane letter is distinct (a membrane is shared between two DISTINCT regions, so
- * it appears exactly once per boundary), so the rotations of a lettered boundary are
- * all distinct strings and their minimum is UNIQUE.
- *
- * For any boundary containing a non-membrane token this picks the SAME rotation the
- * agnostic key did: 0/1/2/7/8 all sort below both '9' and 'A'–'Z', and a membrane is
- * the largest symbol under either scheme, so the two keys only ever disagree at a
- * position where both candidate rotations have a membrane — exactly the tie the
- * agnostic key left open. So this refines only the previously-arbitrary all-membrane /
- * membrane-tie rotations and leaves every other boundary's canonical rotation
- * byte-identical to before (and boundaryKey, hence all boundary/region ORDERING,
- * is likewise unchanged: it is rotation-invariant across the tie cases).
- */
-function boundaryRotationKey(tokens: Token[]): string {
-  return tokens.map(t => t.symbol).join('');
-}
-
-/**
  * Reassign joint side symbols (7 = first visit, 8 = second visit) by order of
  * appearance in a LINEAR token sequence. Joint sides are frozen at build time
  * from the original walk order, but canonical rotation can move a joint's
@@ -881,8 +873,6 @@ function serialize(
 export interface ResolvedMoveVertices {
   v1: VertexId;
   v2: VertexId;
-  edgeId1?: EdgeId;
-  edgeId2?: EdgeId;
   /**
    * Enclosure only: one representative vertex per "other" boundary of the
    * region that the engine's `mask` places on the lo→hi (L) side — i.e. the
@@ -893,239 +883,72 @@ export interface ResolvedMoveVertices {
   brackets?: VertexId[];
 }
 
-/** Total token count across a region's boundaries (post-compression). */
-function reprTokenCount(r: RegionRepr): number {
-  return r.boundaries.reduce((s, b) => s + b.length, 0);
-}
-
-/**
- * Same grouping+ordering serialize() applies (activeSubpos filter/sort, region
- * sort within a subpos), but returning index-tagged entries instead of mutating
- * `reprs` in place, so a caller can look up "the Nth region of the Mth
- * subposition" against the *original* reprs array position.
- */
-function orderedActiveRegions(
-  reprs: RegionRepr[],
-  subposCount: number,
-): Array<Array<{ origIdx: number; repr: RegionRepr }>> {
-  const bySubpos: Map<number, Array<{ origIdx: number; repr: RegionRepr }>> = new Map();
-  for (let si = 0; si < subposCount; si++) bySubpos.set(si, []);
-  reprs.forEach((r, origIdx) => {
-    if (!r.deleted) bySubpos.get(r.subposIdx)?.push({ origIdx, repr: r });
-  });
-
-  const totalTokens = (rs: Array<{ repr: RegionRepr }>) =>
-    rs.reduce((s, e) => s + reprTokenCount(e.repr), 0);
-
-  const activeSubpos = [...bySubpos.values()]
-    .filter(rs => rs.length > 0)
-    .sort((a, b) => {
-      const rc = a.length - b.length;
-      if (rc !== 0) return rc;
-      return totalTokens(a) - totalTokens(b);
-    });
-
-  return activeSubpos.map(entries => {
-    const sorted = [...entries].sort((a, b) => {
-      const bc = a.repr.boundaries.length - b.repr.boundaries.length;
-      if (bc !== 0) return bc;
-      return reprTokenCount(a.repr) - reprTokenCount(b.repr);
-    });
-    return sorted.filter(e => e.repr.boundaries.some(b => b.length > 0));
-  });
-}
-
-/**
- * Like canonicalize(), but also returns the winning rotation's start offset. Uses
- * the same lettered boundaryRotationKey so the compressed rotation this picks (and
- * the decompressed offset resolveDecompressedRegion derives from it) lines up with
- * the rotation serialize() emits — sharing the all-membrane tie-break fix so the
- * move-code path resolves the same boundary rotation the encoding shows.
- */
-function canonicalizeWithOffset(tokens: Token[]): { tokens: Token[]; start: number } {
-  const n = tokens.length;
-  if (n <= 1) return { tokens: normalizeJointSides([...tokens]), start: 0 };
-
-  const rotated = (start: number): Token[] =>
-    normalizeJointSides([...tokens.slice(start), ...tokens.slice(0, start)]);
-
-  let best = rotated(0);
-  let bestKey = boundaryRotationKey(best);
-  let bestStart = 0;
-  for (let i = 1; i < n; i++) {
-    const rot = rotated(i);
-    const key = boundaryRotationKey(rot);
-    if (key < bestKey) { best = rot; bestKey = key; bestStart = i; }
-  }
-  return { tokens: best, start: bestStart };
-}
-
-/** Cyclic rotation of an array, left-shifted by `offset` (mod length). */
-function rotateArray<T>(arr: T[], offset: number): T[] {
-  const n = arr.length;
-  if (n === 0) return [];
-  const k = ((offset % n) + n) % n;
-  return [...arr.slice(k), ...arr.slice(0, k)];
-}
-
-/**
- * Resolve which live boundary (in its move-playing, pre-compression form,
- * rotated to line up with the compressed canonical rotation) corresponds to
- * region `regionFinalIdx` of subposition `component`, boundary `boundaryFinalIdx`
- * — all in the engine's canonical (post-sort, post-rotate) numbering. Returns
- * null if the position can't be resolved (bad indices, or the target boundary
- * was itself collapsed by compression down to a single pseudo-token, which
- * has no live two-endpoint identity to expand from — a rare edge case not
- * handled here).
- */
-function resolveDecompressedBoundary(
-  state: GameState,
-  component: number,
-  regionFinalIdx: number,
-  boundaryFinalIdx: number,
-): Token[] | null {
-  const region = resolveDecompressedRegion(state, component, regionFinalIdx);
-  if (!region) return null;
-  return region[boundaryFinalIdx] ?? null;
-}
-
-/**
- * Like resolveDecompressedBoundary, but returns every boundary of the region
- * (in the engine's canonical final-sorted order), each already expanded to
- * its live decompressed form. Used both by resolveDecompressedBoundary (picks
- * one) and by resolveMoveVertices' Enclosure handling, which needs the whole
- * region to translate an engine `mask` into a live bracket-set (see
- * applyEnclosure's b2 loop in stalks/src/moves.cpp — mask bit order walks the
- * region's boundaries in this same final-sorted order, skipping the move's
- * own boundary).
- */
-function resolveDecompressedRegion(
-  state: GameState,
-  component: number,
-  regionFinalIdx: number,
-): Token[][] | null {
-  const types = new Map<VertexId, VertexType>();
-  for (const v of state.vertices.values()) {
-    if (v.isPseudo) continue;
-    types.set(v.id, classifyVertexFull(v.id, state));
-  }
-  const membraneLetters = assignMembraneLetters(state, types);
-
-  const reprsDecompressed = buildRegionReprs(state, types, membraneLetters);
-  const reprsCompressed = buildRegionReprs(state, types, membraneLetters);
-  applyAllCompressions(reprsCompressed, new Map());
-
-  const subposCount = state.subpositions.length;
-  const orderedSubpos = orderedActiveRegions(reprsCompressed, subposCount);
-  const tsComponent = liveComponentIndex(orderedSubpos, component);
-  if (tsComponent === null) return null;
-  const regions = orderedSubpos[tsComponent];
-  if (!regions) return null;
-  const target = regions[regionFinalIdx];
-  if (!target) return null;
-
-  const { origIdx: regionOrigIdx, repr: compressedRepr } = target;
-  const decompressedRepr = reprsDecompressed[regionOrigIdx];
-  if (!decompressedRepr) return null;
-
-  // Boundaries within a region: canonicalize (rotate) each, then sort by key —
-  // same as serialize(), but tracking the original boundary index + rotation start.
-  const boundaryEntries = compressedRepr.boundaries.map((tokens, bi) => {
-    const { tokens: rotated, start } = canonicalizeWithOffset(tokens);
-    return { bi, rotated, start, key: boundaryKey(rotated) };
-  });
-  boundaryEntries.sort((a, b) => a.key.localeCompare(b.key));
-
-  return boundaryEntries.map(entry => {
-    const unrotatedCompressed = compressedRepr.boundaries[entry.bi];
-    const decompressedOrig = decompressedRepr.boundaries[entry.bi];
-    if (!unrotatedCompressed || !decompressedOrig) return [];
-
-    // Compressed token groupSizes (pre-rotation order) map 1:1 onto contiguous
-    // runs of the decompressed boundary (compression only ever collapses
-    // adjacent tokens within one boundary, never reorders/merges boundaries).
-    let decompressedOffset = 0;
-    for (let k = 0; k < entry.start; k++) {
-      decompressedOffset += unrotatedCompressed[k]?.vertexIds.length ?? 1;
-    }
-    return rotateArray(decompressedOrig, decompressedOffset);
-  });
-}
-
 /**
  * Exact resolution through the engine's own canonicalization: canonicalize our DECOMPRESSED
  * encoding with provenance (each canonical token traced back to the live vertex — and outgoing
- * edge, i.e. corner — it came from), and read the move's indices straight off that structure.
- * Valid for a component exactly when the engine's canon of the position spells that component
- * the same way decompressed — canon applies some pseudo-point compressions (e.g. AB|AB -> 4) but
- * not others (DisaPoint 3, which our compressed encoding does apply, collapsing regions the
- * engine keeps apart), and a move's indices live in canon's spelling. Returns undefined (caller
- * falls back) when that doesn't hold or the WASM engine isn't loaded; null for bad indices.
+ * edge, i.e. corner — it came from), and read the move's indices off that structure. A move's
+ * indices live in canon's spelling with its pseudo-points (e.g. AB|AB -> 4) expanded the engine's
+ * way (decompressedCanonComponent), which can order regions and boundaries differently from the
+ * fully decompressed canon, so the two are bridged through the tracked canonicalizer. Null when
+ * the WASM engine isn't loaded, the bridge fails, or an index has no token behind it.
  */
-function resolveViaProvenance(state: GameState, move: MoveInfo): ResolvedMoveVertices | null | undefined {
+function resolveViaProvenance(state: GameState, move: MoveInfo): ResolvedMoveVertices | null {
   const layout = trackedLayout(state);
   const whole = layout && canonSync(layout.input);
-  if (!layout || whole === null) return undefined;
-  const { comps } = layout;
-  const target = whole.split('+')[move.component];
+  if (!layout || whole === null) return null;
+  const parts = whole.split('+');
+  const target = parts[move.component];
   if (target === undefined) return null;
-  // Pair canon's component with the same-spelled decompressed one (the k-th of equal twins).
-  const rank = whole.split('+').slice(0, move.component).filter(c => c === target).length;
-  const matches = comps.filter(c => c.text === target);
-  const comp = matches[rank];
-  if (!comp) return undefined;
-  const region = comp.regions[move.region];
+  // The move's indices address canon's component with its pseudo-points expanded (D). Run D
+  // through the same tracked canonicalizer as the board: both are decompressed spellings of one
+  // graph, so they canonicalize to the same string, and zipping the two provenances char by char
+  // gives each D token the board token it stands for.
+  const d = decompressedCanonComponent(target);
+  const dTracked = d && canonicalizeTrackedProvenanceSync(`[${d.map(r => r.map(b => b.join('')).join(',')).join('|')}]`);
+  if (!dTracked) return null;
+  // Pair with the k-th board component spelled the same (equal compressed canon <=> equal
+  // decompressed canon, so twins pair up in order).
+  const rank = parts.slice(0, move.component).filter(c => c === target).length;
+  const comp = layout.comps.filter(c => c.text === dTracked.enc)[rank];
+  if (!comp) return null;
+  const boardTokens = comp.regions.flat(2);
+  const dTokens: (TokenInfo | undefined)[] = [];
+  dTracked.src.forEach((dIdx, m) => { dTokens[dIdx] = boardTokens[m]; });
+  let next = 0;
+  const dLayout = d.map(r => r.map(b => b.map(() => dTokens[next++])));
+  const region = dLayout[move.region];
   if (!region) return null;
-  const vid = (t: { vertexIds: VertexId[] } | undefined): VertexId | undefined => t?.vertexIds[0];
-  if (move.kind === MoveKind.Enclosure) {
-    const boundary = region[move.boundary];
-    const t1 = boundary?.[move.i], t2 = boundary?.[move.j];
-    const v1 = vid(t1), v2 = vid(t2);
-    if (v1 === undefined || v2 === undefined) return null;
-    return { v1, v2, edgeId1: t1!.edgeId, edgeId2: t2!.edgeId, brackets: bracketsOfMask(region, move) };
-  }
-  const t1 = region[move.b1]?.[move.i], t2 = region[move.b2]?.[move.j];
-  const v1 = vid(t1), v2 = vid(t2);
-  if (v1 === undefined || v2 === undefined) return null;
-  return { v1, v2, edgeId1: t1!.edgeId, edgeId2: t2!.edgeId };
+  return moveEndpointsIn(region, move);
 }
 
 /**
- * Which of our subpositions (orderedActiveRegions order) is the engine's canonical component
- * `component`. The two orders differ — the engine sorts components its own way, and even our
- * serializer breaks ties by content where orderedActiveRegions doesn't — so match by identity
- * instead: canonicalize each subposition on its own (components are independent, so this is
- * exactly its slice of the whole position's canon) and pair equal strings, in order, so
- * interchangeable twin subpositions still map one-to-one. Null if the WASM engine isn't
- * loaded yet or nothing matches.
+ * One canonical component (a '+'-separated part of canon()'s output) spelled as the engine's
+ * Component::decompressed() spells it (stalks/src/position.cpp), as [region][boundary][token]
+ * characters: each pseudo-point is replaced in place by its membranes and its interior region(s)
+ * are appended after the component's own regions, in order of appearance. That is the form a
+ * MoveInfo's indices address (analyze.cpp childrenAllWithMoveTag enumerates moves on
+ * p.decompressed()). The new membranes get letters the component doesn't use; null if it runs out.
  */
-function liveComponentIndex(
-  orderedSubpos: Array<Array<{ origIdx: number; repr: RegionRepr }>>,
-  component: number,
-): number | null {
-  const ownCanon = orderedSubpos.map(regions => {
-    const text = regions.map(({ repr }) =>
-      repr.boundaries
-        .map(tokens => canonicalizeWithOffset(tokens).tokens)
-        .sort((a, b) => boundaryKey(a).localeCompare(boundaryKey(b)))
-        .map(tokens => tokens.map(t => t.symbol).join(''))
-        .join(','),
-    ).join('|');
-    return canonSync(`[${text}]`);
-  });
-  if (ownCanon.some(c => c === null)) return null;
-  const whole = canonSync(ownCanon.map(c => `[${c}]`).join(' ⊕ '));
-  const engineComponents = whole ? whole.split('+') : [];
-  const target = engineComponents[component];
-  if (target === undefined) return null;
-  // The k-th engine component with this string pairs with the k-th of ours.
-  const rank = engineComponents.slice(0, component).filter(c => c === target).length;
-  let seen = 0;
-  for (let k = 0; k < ownCanon.length; k++) {
-    if (ownCanon[k] !== target) continue;
-    if (seen++ === rank) return k;
-  }
-  return null;
+function decompressedCanonComponent(text: string): string[][][] | null {
+  const used = new Set(text.match(/[A-Z]/g) ?? []);
+  const free = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].filter(ch => !used.has(ch));
+  const fresh = (): string => free.shift() ?? '';
+  const extra: string[][][] = [];
+  const regions = text.split('|').map(rt => rt.split(',').map(bt => {
+    const out: string[] = [];
+    for (const ch of bt) {
+      if (ch === '3') { const x = fresh(); out.push(x); extra.push([['2', x]]); }               // DisaPoint
+      else if (ch === '4') { const x = fresh(), y = fresh(); out.push(x, y); extra.push([[x, y]]); } // HollowPoint
+      else if (ch === '5') {                                                                    // SplitPoint
+        const x = fresh(), y = fresh(), z = fresh();
+        out.push(x, y); extra.push([[x, z]], [[y, z]]);
+      } else if (ch === '6') { const x = fresh(), y = fresh(), z = fresh(); out.push(x, y, z); extra.push([[x, y, z]]); } // Triplet
+      else out.push(ch);
+    }
+    return out;
+  }));
+  const all = [...regions, ...extra];
+  return all.some(r => r.some(b => b.includes(''))) ? null : all;
 }
 
 /**
@@ -1149,6 +972,27 @@ function bracketsOfMask(region: ({ vertexIds: VertexId[] } | undefined)[][], mov
   return brackets;
 }
 
+/**
+ * The live endpoints `move` names (and, for an Enclosure, its bracket list) in a region given as its
+ * boundaries' tokens in the engine's order: an Enclosure's i/j index one boundary, a Join's index
+ * b1 and b2. Null when an index has no token behind it.
+ */
+function moveEndpointsIn(region: ({ vertexIds: VertexId[] } | undefined)[][], move: MoveInfo): ResolvedMoveVertices | null {
+  const enclosure = move.kind === MoveKind.Enclosure;
+  const v1 = region[enclosure ? move.boundary : move.b1]?.[move.i]?.vertexIds[0];
+  const v2 = region[enclosure ? move.boundary : move.b2]?.[move.j]?.vertexIds[0];
+  if (v1 === undefined || v2 === undefined) return null;
+  return enclosure ? { v1, v2, brackets: bracketsOfMask(region, move) } : { v1, v2 };
+}
+
+/** A ResolvedMove for candidate synthesis from an engine move translated to live vertices. */
+export function resolvedMoveOf(resolved: ResolvedMoveVertices): ResolvedMove {
+  return {
+    token: '', checkEncoding: null, lo: resolved.v1, hi: resolved.v2, loSub: null, hiSub: null,
+    parens: null, brackets: resolved.brackets ?? null,
+  };
+}
+
 /** One canonical token's live provenance: the vertex (or merged vertices) it stands for, and the
  * edge its occurrence leaves along. */
 export type TokenInfo = EncodingResult['charInfo'][number];
@@ -1162,13 +1006,12 @@ export type TokenInfo = EncodingResult['charInfo'][number];
  *    (a fully dead 'N' component has none);
  *  - charInfo: one entry per character of `enc`, separators (and 'N') carrying no vertices.
  */
-export function trackedLayout(state: GameState): {
+export function trackedLayout(state: GameState, dec: EncodingResult = encodePositionDecompressed(state)): {
   input: string;
   enc: string;
   comps: { text: string; regions: (TokenInfo | undefined)[][][] }[];
   charInfo: TokenInfo[];
 } | null {
-  const dec = encodePositionDecompressed(state);
   const tracked = canonicalizeTrackedProvenanceSync(dec.text);
   if (!tracked) return null;
   // tracked.src indexes the input's tokens in parse order, which skips punctuation.
@@ -1204,38 +1047,9 @@ export function trackedLayout(state: GameState): {
  * into the live VertexIds it refers to, so the caller can synthesize/play the
  * move (see src/model/recreate.ts's stroke synthesis). Returns null when the
  * move can't be resolved (InteriorPseudo moves have no two-endpoint identity;
- * bad indices; or the boundary landed on an unhandled compression edge case).
+ * bad indices; or the WASM engine hasn't loaded yet).
  */
 export function resolveMoveVertices(state: GameState, move: MoveInfo): ResolvedMoveVertices | null {
   if (move.kind === MoveKind.InteriorPseudo) return null; // no drawable endpoint pair
-  const exact = resolveViaProvenance(state, move);
-  if (exact !== undefined) return exact;
-
-  if (move.kind === MoveKind.Enclosure) {
-    const region = resolveDecompressedRegion(state, move.component, move.region);
-    if (!region) return null;
-    const boundary = region[move.boundary];
-    if (!boundary) return null;
-    const t1 = boundary[move.i];
-    const t2 = boundary[move.j];
-    if (!t1 || !t2) return null;
-    const v1 = t1.vertexIds[0];
-    const v2 = t2.vertexIds[0];
-    if (v1 === undefined || v2 === undefined) return null;
-
-    return { v1, v2, edgeId1: t1.edgeId, edgeId2: t2.edgeId, brackets: bracketsOfMask(region, move) };
-  }
-
-  // Join: b1/b2 are boundary indices (same final-sorted numbering as `boundary`
-  // above), i/j are token indices within b1/b2 respectively.
-  const boundary1 = resolveDecompressedBoundary(state, move.component, move.region, move.b1);
-  const boundary2 = resolveDecompressedBoundary(state, move.component, move.region, move.b2);
-  if (!boundary1 || !boundary2) return null;
-  const t1 = boundary1[move.i];
-  const t2 = boundary2[move.j];
-  if (!t1 || !t2) return null;
-  const v1 = t1.vertexIds[0];
-  const v2 = t2.vertexIds[0];
-  if (v1 === undefined || v2 === undefined) return null;
-  return { v1, v2, edgeId1: t1.edgeId, edgeId2: t2.edgeId };
+  return resolveViaProvenance(state, move);
 }

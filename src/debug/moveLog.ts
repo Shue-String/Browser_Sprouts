@@ -41,15 +41,23 @@ export interface MoveLogEntry {
 export const moveLog: MoveLogEntry[] = [];
 
 let activeTrace: string[] = [];
+let tracing = false;
 
-/** Append a line to the trace of the move currently being applied. */
-export function trace(msg: string): void {
-  activeTrace.push(msg);
+/** True while a recorded move is being applied — lets a caller skip building trace text nobody
+ *  will keep. */
+export function isTracing(): boolean {
+  return tracing;
 }
 
-/** Begin a fresh trace buffer (called at the start of applyMove). */
+/** Append a line to the trace of the recorded move currently being applied (dropped otherwise). */
+export function trace(msg: string): void {
+  if (tracing) activeTrace.push(msg);
+}
+
+/** Begin a fresh trace buffer (called at the start of a recorded applyMove). */
 export function beginTrace(): void {
   activeTrace = [];
+  tracing = true;
 }
 
 /** Snapshot all living regions in a serializable form. */
@@ -89,6 +97,7 @@ export function recordMove(
   before: RegionSnapshot[],
   encoding?: string,
 ): void {
+  tracing = false;
   moveLog.push({
     index: moveLog.length,
     move,

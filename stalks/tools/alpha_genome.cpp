@@ -24,8 +24,6 @@ namespace stalks_tools {
 // alpha_genome.hpp so double_crit_genome.cpp shares it instead of hand-typing its own copy.
 int maxFoldDepth() { return genome_defs::genomeDefs().maxFoldDepth; }
 
-namespace {
-
 std::string setStrBare(const std::set<int>& s) {
     std::string out;
     bool first = true;
@@ -36,6 +34,8 @@ std::string setStrBare(const std::set<int>& s) {
     }
     return out;
 }
+
+namespace {
 
 // Named-genome shorthand table. The DATA (per-family R/D/{L}/{Z}/[T] shape) is single-sourced in
 // src/data/collectionElements.json (each collection's "genome" field; those with all-named T-genes),
@@ -350,9 +350,9 @@ const std::map<std::string, std::map<int, std::string>>& registryNameIndex() {
 // no match. Unlike namedGenomes()'s exact full-tuple-TEXT match, this works directly off `p`'s own
 // STRUCTURE via the same quickCanon() engine the Collect pane's Collections toggle itself
 // uses, so it never needs a hand-authored genome to recognize a family. Purely
-// structural (quickCanon needs neither `db` nor `target`), and unconditional regardless of the
-// STALKS_COLLECTIONS toggle -- exactly like namedGenomes() itself, this is a display-fold concern,
-// independent of whether quick-canon structural swapping is active for the position's own identity.
+// structural (quickCanon needs neither `db` nor `target`) -- exactly like namedGenomes() itself,
+// this is a display-fold concern, independent of whether quick-canon structural swapping is active
+// for the position's own identity.
 std::string registryFoldName(const Position& p) {
     const QuickCanonResult qc = quickCanon(p);
     const auto& index = registryNameIndex();

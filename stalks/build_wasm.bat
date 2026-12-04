@@ -26,7 +26,7 @@ emcc ^
   -sEXPORT_NAME=createStalksModule ^
   -sENVIRONMENT=web ^
   -I src ^
-  src/boundary.cpp src/position.cpp src/encoding.cpp src/moves.cpp ^
+  src/boundary.cpp src/position.cpp src/encoding.cpp src/labeled.cpp src/moves.cpp ^
   src/canon.cpp src/collections.cpp src/graph.cpp src/analyze.cpp src/wasm_api.cpp ^
   -o ..\src\engine\stalksWasm.js
 

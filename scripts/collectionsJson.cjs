@@ -6,6 +6,8 @@
 //     "collections": [ {
 //         "name": "S_1",
 //         "rep": "2a",                              // the collection's ONE shared reduction target
+//         "repMinSpots": 3,                          // fewest starting spots at which the rep would be matched as an
+//                                                   // element (stalks/tools/rep_min_spots; null = not found by the scanned n)
 //         "genome": { "R", "D", "L": [...], "Z": [...], "T": [ {"name","shift"?} | <nested genome> ] },
 //                                                   // omitted for double-crit (Z_n) collections
 //         "offsets": [ {

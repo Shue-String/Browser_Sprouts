@@ -121,7 +121,7 @@ export interface GenomeElementRow {
   genome: string;
   offset: number;
   element: string;
-  /** Minimum starting-spot count at which the element occurs; null when unknown (always, for the rep). */
+  /** Minimum starting-spot count at which the element occurs; null when unknown. For the rep it is the collection's repMinSpots. */
   minSpots: number | null;
 }
 
@@ -129,7 +129,7 @@ export interface GenomeElementRow {
  * collection's rep comes first in its offset-0 group (the pane's counts include it too). */
 export function genomeElementRows(): GenomeElementRow[] {
   return COLLECTION_ROSTERS.flatMap(g => [
-    ...(g.offset === 0 && g.rep ? [{ genome: g.collection, offset: 0, element: g.rep, minSpots: null }] : []),
+    ...(g.offset === 0 && g.rep ? [{ genome: g.collection, offset: 0, element: g.rep, minSpots: g.repMinSpots }] : []),
     ...[...g.elements, ...g.unhandled].map(element => ({
       genome: g.collection, offset: g.offset, element, minSpots: g.minSpots.get(element) ?? null,
     })),

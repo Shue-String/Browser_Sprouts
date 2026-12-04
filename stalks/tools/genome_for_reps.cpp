@@ -61,12 +61,6 @@ namespace {
 
 constexpr int kMaxLives2 = 32;  // 16 lives -- same gate as analyze.cpp's analyzeFullJson
 
-int maxSubLives2(const Position& p) {
-    int m = 0;
-    for (const auto& comp : p.components) m = std::max(m, comp.lives2());
-    return m;
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {

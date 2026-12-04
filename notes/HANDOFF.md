@@ -1,6 +1,6 @@
 # Sprouts — Active Notes
 
-Last swept for staleness 2026-11-02 (code review covering c3356a7..698427d + the uncommitted T-Tree/Genomes export work); earlier sweeps 2026-09-21 and the 2026-10-12 review batch (previous sweep: 2026-07-23 — nearly two months of drift; see
+Last swept for staleness 2026-11-15 (whole-`src/` cleanup review: bundle size, debug-log leak, dead code); before that 2026-11-02 (code review covering c3356a7..698427d + the uncommitted T-Tree/Genomes export work); earlier sweeps 2026-09-21 and the 2026-10-12 review batch (previous sweep: 2026-07-23 — nearly two months of drift; see
 `FUNCTIONS.md`'s new native-tools/build-scripts catalogs and the ALPHA-genome section rewrite for
 what had gone stale). **Keep this pair current**: when a feature lands, update the relevant
 `FUNCTIONS.md` section and this file's architecture/TODO bullets in the same session, not later —
@@ -76,6 +76,15 @@ instead of Claude re-deriving it from memory files or grep each time.
   dead-region elimination. Rendered specially; has 1/3 and 2/3 repellers to keep it open.
 
 ## Open TODOs
+- **Undrawable children** (2026-11-15, FIXED 2026-11-25): `failureSaves/unreachable-2026-11-15/` (gitignored) holds
+  the saves, `cases.json` and `REPORT.md` from two random-game sweeps; every recorded child was a hover-translation
+  miss in a component containing a `4`. Fixed in `resolveViaProvenance` (encoding.ts): engine move indices address
+  `canon(p).decompressed()`, now bridged to the board via `decompressedCanonComponent` + the tracked canonicalizer;
+  the TS fallback resolver is deleted. `failureSaves.ts check <dir>` now reports 0 missed; keep it as the regression
+  test. Not yet checked in the live app (Position Browser hover).
+- **collect.ts still hosts T-Tree's LaTeX/table helpers** (`buildPaperGenomeTable`, `genomeDefinitionsLatex`,
+  `tablesEncodingText`, ...): they lean on Collect's genome lookup and the fetched snapshot, so the deprecated
+  panel can't be dropped until they move to their own module.
 - **Collapse refusals** (2026-10-12): the empty-face guards (FUNCTIONS.md, deadRegions) removed the scab and
   enclosed-triangle refusals on `failureSaves/fail-s4-g11-m11.json`. Still refusing, same in the pre-batch code:
   testSave-3/4 move 24 — `eliminateIsolatedVertex` splices a degree-2 vertex and the encoding changes
@@ -127,7 +136,7 @@ has crossed edges (layout physics bug), and Recreate token issues (see auto-memo
 Fixed alongside, because the router exposed them:
 - `main.ts` hover verification compared the lossy COMPRESSED encoding (DisaPoint `3` canonicalizes
   back one way: `2,A|0,0,A` vs `2A|0,0,A`), and the encoder's `""` for a dead position vs the
-  engine's `N` — now `trialCanonOf` (decompressed, `""`→`N`).
+  engine's `N` — now `stateCanon` (encoding.ts; decompressed, `""`→`N`).
 - `resolveMoveVertices` ordered components unlike the engine (wrong vertices in most multi-
   subposition games) — now exact via provenance, with canon-matched components as fallback.
 - `recomputeRegions`: a self-loop's two new darts were ordered by raw bearing, which flips across
@@ -138,6 +147,11 @@ naming, `voronoiTest.html`, the paused-Recreate Voronoi overlay) is still in pla
 debug view; history in auto-memory `reference_junction_naming.md`.
 
 ## Gotchas
+- `public/collectAlphaGenomes.json` (27 MB, frozen snapshot) is FETCHED, not bundled: Collect loads it on open,
+  `buildPaperGenomeTable` before an export. Never `import` it — that alone put 24 MB into `dist/index.html`
+  (26.1 MB -> 1.8 MB, 2026-11-15). Without it (e.g. the single file opened from disk) lookups fall back to the engine.
+- Seeds and the snapshot are fetched by RELATIVE url (`master_meta.json`, not `/master_meta.json`), so they
+  resolve under a sub-path deployment too.
 - The in-app preview (`requestAnimationFrame`) is throttled to ~0 in a backgrounded page.
   The actual browser tab renders fine; don't trust pixel reads from the preview eval context.
 - Toggle stack (top-right, every 32px from top): proj, enc, rgn, mid, id, arr.

@@ -209,7 +209,7 @@ if (hit === null) return;
     // Captured before clearDrawState() wipes this.stroke, and before applyMove's split edges
     // get touched by any smoothing physics -- this is the exact line the user drew.
     const rawStroke = this.stroke.map(s => s.sphere);
-    applyMove(this.gameState, { v1: moveV1, v2: moveV2, stroke: rawStroke });
+    applyMove(this.gameState, { v1: moveV1, v2: moveV2, stroke: rawStroke }, true);
 
     this.clearDrawState();
     this.onMoveCommitted(moveV1, moveV2, rawStroke);

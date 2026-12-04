@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <string>
 #include <unordered_map>
@@ -32,11 +33,16 @@ namespace stalks {
 //       bracketless canonical encoding. The alphabet is 0-9, '|', ',', A..T (32 symbols); a
 //       component with a 21st membrane letter cannot be packed and the save is rejected.
 //     varint childCount
-//     childCount edges, each a parity-tagged descriptor varint:
+//     childCount edges, each a parity-tagged descriptor varint (packed_io.hpp's putEdgeParts):
 //       even -> ordinary child; (desc >> 1) is the single back-delta (thisIndex - childIndex)
 //       odd  -> disconnected (sum) child; (desc >> 1) is the component count (>= 2), followed by
 //               that many back-delta varints. (A sum has >= 2 parts, so odd never collides.)
-//       [Quick mode only] u8 offset (0/1) trails each edge -- omitted entirely in Exact
+//       [Quick mode only] u8 offset (0..3, the edge's quick-canon nimber offset) trails each
+//       edge -- omitted entirely in Exact. Only the low two bits are meaningful.
+//
+// The BYTES of a save are not reproducible run to run: a node's edges are written in GameGraph's
+// edge order, which is by node address. Compare saves by content (tools/save_digest.cpp), never by
+// file hash.
 
 // Write the minimal-node topology of `g` (either mode) to `out`. Returns the node count written.
 std::size_t saveGraph(const GameGraph& g, std::ostream& out);
@@ -91,5 +97,23 @@ private:
 
 SolvedDB loadGraph(std::istream& in);
 SolvedDB loadGraphFromFile(const std::string& path);
+
+// One stored node exactly as written: its encoding and its edges, each edge the stream indices of
+// the minimal nodes the child decomposes into (one for an ordinary child, >= 2 for a sum) plus the
+// quick-canon offset (0 in Exact). Every index is smaller than the node's own.
+struct SaveEdge {
+    std::vector<std::size_t> parts;
+    int offset = 0;
+};
+struct SaveNode {
+    std::string enc;
+    std::vector<SaveEdge> edges;
+};
+
+// The one reader of the .sprout layout: stream every node record, in file order, to `onNode`
+// (index, node) and return the file's mode. Nothing is retained, so a caller that only needs the
+// topology (a digest, a dump) never holds the whole file. loadGraph is built on this.
+GameGraph::Mode scanSave(std::istream& in,
+                         const std::function<void(std::size_t, const SaveNode&)>& onNode);
 
 } // namespace stalks

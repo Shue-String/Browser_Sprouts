@@ -105,8 +105,7 @@ public:
     //            oplus-0 quick-canon representative and each edge carries the swap's nimber offset
     //            (0/1). Collections-equivalent positions collapse to one node, so far fewer nodes
     //            are expanded and valued -- the whole point of quick-canon -- while the root's
-    //            true Grundy value is still recovered exactly (rootNimber()). Independent of the
-    //            STALKS_COLLECTIONS env toggle: the mode is chosen here, explicitly.
+    //            true Grundy value is still recovered exactly (rootNimber()).
     //
     //  IMPORTANT (Quick mode): only the NIMBER is preserved. A collections swap replaces a chunk
     //  with a value-equivalent representative that is generally a DIFFERENT game -- so minMoves /
@@ -162,6 +161,15 @@ public:
 
     // Find a node by encoding (canonicalizes the argument first). Null if absent.
     Node* find(const std::string& enc) const;
+
+    // As find(), for an encoding ALREADY in this graph's identity form (in Exact mode: the
+    // serialization of a canonical position's single component, or of any canonical minimal
+    // position). A plain index lookup -- no parse, no canonicalization.
+    Node* findCanonical(const std::string& enc) const;
+
+    // As ensure(), for a position ALREADY in this graph's identity form (e.g. the rep a caller
+    // just got from quickCanon), so it is not reduced a second time.
+    Node* ensureCanonical(const Position& rep);
 
 private:
     // Find-or-create the node for an already-canonical position, recursively building and

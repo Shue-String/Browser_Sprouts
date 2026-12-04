@@ -142,14 +142,6 @@ std::string getPackedString(std::istream& in) {
     return s;
 }
 
-// Count of special-point tokens present in `enc` -- ordering-priority use only (see topoOrderMulti
-// below), not a correctness-critical value. Every special point serializes as one lowercase 'a'-'j'
-// char (tokenChar(), tokens.hpp), so a direct character scan is exact -- no parsing needed.
-int specialCountOf(const std::string& enc) {
-    return static_cast<int>(
-        std::count_if(enc.begin(), enc.end(), [](char ch) { return ch >= 'a' && ch <= 'j'; }));
-}
-
 // The minimal-node component list a child edge points at: the child itself if it is minimal, or the
 // child's subposition parts if it is a sum. Every returned node is a stored (minimal) node.
 std::vector<const Node*> childComponents(const Node* child) {
@@ -322,6 +314,14 @@ std::size_t writeSpecNodeList(GameGraph::Mode mode, const std::vector<SpecNode>&
 }
 
 }  // namespace
+
+// Count of special-point tokens present in `enc` -- ordering-priority use only (see
+// topoOrderMulti), not a correctness-critical value. Every special point serializes as one lowercase 'a'-'j'
+// char (tokenChar(), tokens.hpp), so a direct character scan is exact -- no parsing needed.
+int specialCountOf(const std::string& enc) {
+    return static_cast<int>(
+        std::count_if(enc.begin(), enc.end(), [](char ch) { return ch >= 'a' && ch <= 'j'; }));
+}
 
 std::size_t saveSpecGraph(const GameGraph& g, const std::vector<const Node*>& roots, std::ostream& out) {
     return writeMinimalSpec(g, topoOrderMulti(roots), out);
