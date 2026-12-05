@@ -1,4 +1,4 @@
-import { analyze, UNKNOWN_VALUE, type ChildInfo } from '../engine/stalks';
+import { analyzeIfAuto, UNKNOWN_VALUE, type ChildInfo } from '../engine/stalks';
 import { record } from './positionCache';
 
 /**
@@ -32,9 +32,7 @@ function shuffled<T>(xs: readonly T[]): T[] {
 /** The child's nimber, valuing it now if the engine analyzes it automatically; null if too big. */
 async function nimberOf(c: ChildInfo): Promise<number | null> {
   if (c.nimber !== UNKNOWN_VALUE) return c.nimber;
-  // analyze() is synchronous WASM behind a promise: give the frame loop a turn between children.
-  await new Promise(r => setTimeout(r, 0));
-  const result = await analyze(c.enc);
+  const result = await analyzeIfAuto(c.enc);
   if (!result.ok) return null;
   record(result);
   return result.nimber;
@@ -44,7 +42,7 @@ async function nimberOf(c: ChildInfo): Promise<number | null> {
 export interface ValuationStats {
   valued: number;      // children valued with analyze() (not already known)
   tooBig: number;      // of those, how many the engine declined (stay unknown)
-  ms: number;          // total time spent in those analyze() calls
+  ms: number;          // total time spent in those analyze() calls (not the yields between them)
 }
 
 /**
@@ -63,6 +61,8 @@ export async function* computerMoveOrder(children: ChildInfo[], strength: Comput
     // Known zeros first (no engine work), then the rest valued one at a time.
     yield* offer(shuffled(playable.filter(c => c.nimber === 0)));
     for (const c of shuffled(playable.filter(c => c.nimber === UNKNOWN_VALUE))) {
+      // analyze() is synchronous WASM behind a promise: give the frame loop a turn between children.
+      await new Promise(r => setTimeout(r, 0));
       const t0 = performance.now();
       const nimber = await nimberOf(c);
       if (stats) {

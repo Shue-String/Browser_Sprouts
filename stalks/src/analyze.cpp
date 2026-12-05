@@ -600,7 +600,12 @@ bool prepare(const std::string& enc, Position& p, std::string& canon, int& maxLi
 
 }  // namespace
 
-std::string analyzeJson(const std::string& enc) {
+namespace {
+
+// analyzeJson's body. `declineDetails` false skips the extras a declined result carries for the
+// Position Browser (quick-canon rep, unvalued children): enumerating those canonicalizes every
+// grandchild, which can cost seconds cold for a large position.
+std::string analyzeAuto(const std::string& enc, bool declineDetails) {
     Position p;
     std::string canon, err;
     int maxLives2 = 0;
@@ -608,6 +613,9 @@ std::string analyzeJson(const std::string& enc) {
         return err;
 
     if (!allComponentsKnown(exactGraph(), p)) {
+        if (!declineDetails && maxLives2 > kAutoLives2)
+            return sizeError(maxLives2 > kMaxLives2 ? "too-large" : "needs-calculation", canon,
+                             maxLives2, nullptr, nullptr);
         if (maxLives2 > kMaxLives2) {
             const std::optional<std::string> children = unvaluedChildren(p);
             return sizeError("too-large", canon, maxLives2, nullptr, children ? &*children : nullptr);
@@ -623,6 +631,12 @@ std::string analyzeJson(const std::string& enc) {
     }
     return fullAnalysis(p, canon);
 }
+
+}  // namespace
+
+std::string analyzeJson(const std::string& enc) { return analyzeAuto(enc, true); }
+
+std::string analyzeIfAutoJson(const std::string& enc) { return analyzeAuto(enc, false); }
 
 std::string analyzeFullJson(const std::string& enc) {
     Position p;

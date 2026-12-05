@@ -301,6 +301,7 @@ std::string quickCanonOf(std::string enc) {
 
 EMSCRIPTEN_BINDINGS(stalks_module) {
     emscripten::function("analyze", &stalks::analyzeJson);
+    emscripten::function("analyzeIfAuto", &stalks::analyzeIfAutoJson);
     emscripten::function("analyzeFull", &stalks::analyzeFullJson);
     emscripten::function("analyzeNimber", &stalks::analyzeNimberJson);
     emscripten::function("canon", &canonSafe);

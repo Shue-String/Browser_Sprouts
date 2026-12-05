@@ -8,6 +8,9 @@
 export interface StalksModule {
   /** Analyze an encoding; returns a JSON string (see analyze.cpp / AnalysisResult in stalks.ts). */
   analyze(enc: string): string;
+  /** As analyze, but a position over the automatic size gate comes back declined without the
+   *  quick-canon rep or unvalued children (see analyzeIfAutoJson in analyze.hpp). */
+  analyzeIfAuto(enc: string): string;
   /** On-demand full (exact) analysis up to 16 lives; same JSON shape as analyze's ok result. */
   analyzeFull(enc: string): string;
   /** On-demand quick-canon nimber up to 16 lives; returns a QuickAnalysis JSON (see stalks.ts). */

@@ -31,7 +31,7 @@ import { computeJunctionVoronoiPath } from './model/voronoiJunctionPath';
 import { buildSubregionHighlight } from './model/subregionHighlight';
 import { serializeGameState, deserializeGameState } from './model/saveState';
 import type { SaveFileV2, HistoryStepInput } from './model/saveState';
-import { openPositionBrowser, ensureWired as ensureBrowserWired, notifyLivePosition, childrenWithMoves, isShowingLive, currentBrowsedCanon, onNavigated, setMoveCallbacks, setSyncCallbacks, onSyncModeChange, isSyncMode, setSyncMode, setSyncToggleEnabled, updateNavButtons, PB_PANEL_ID, PB_BODY_ID } from './ui/positionBrowser';
+import { openPositionBrowser, ensureWired as ensureBrowserWired, notifyLivePosition, childrenWithMoves, isShowingLive, currentBrowsedCanon, onNavigated, setMoveCallbacks, setSyncCallbacks, onSyncModeChange, isSyncMode, setSyncMode, setSyncToggleEnabled, setComputerThinking, updateNavButtons, PB_PANEL_ID, PB_BODY_ID } from './ui/positionBrowser';
 import { TrackedGame } from './engine/trackedGame';
 import type { MovePreviewTarget } from './ui/positionBrowser';
 import { openGuide, closeGuide, isGuideOpen } from './ui/guide';
@@ -189,7 +189,8 @@ let movePreviewToken = 0;
 // child and starved the frame loop (~4 fps, multi-second freezes during Recreate). While the board
 // moves, a hover computes its own child on demand instead. A new position's children wait in
 // pendingChildTargets until the layout has come to rest (friction stops it a few seconds after a
-// move); a disturbance mid-pass parks the rest of the batch until the next rest.
+// move); a disturbance mid-pass parks the rest of the batch until the next rest. It also parks
+// while the computer is to move (see precomputeAllowed).
 let childrenBatchGen = 0;
 let pendingChildTargets: MovePreviewTarget[] | null = null;
 
@@ -200,9 +201,17 @@ function layoutQuiet(): boolean {
   return !recreateActive && !collapseActive() && !input.isDragging() && lastMaxMovement <= tunables.settleEpsilon;
 }
 
-/** Start (or resume) the parked children pass if the board is at rest. Called every frame. */
+/** The children pass may run: the board is at rest, and the computer isn't choosing its move —
+ *  the human can't play then, and the pass's stroke trials would share the main thread with the
+ *  computer's own work (each of its yields handing the pass another trial) for strokes that go
+ *  stale the moment the computer plays. Parked, it resumes if the computer gets stuck. */
+function precomputeAllowed(): boolean {
+  return layoutQuiet() && humanMayMove();
+}
+
+/** Start (or resume) the parked children pass if it's allowed now. Called every frame. */
 function maybeStartPrecompute(): void {
-  if (!pendingChildTargets || !layoutQuiet()) return;
+  if (!pendingChildTargets || !precomputeAllowed()) return;
   const targets = pendingChildTargets;
   pendingChildTargets = null;
   void precomputeChildrenMoves(targets);
@@ -221,7 +230,7 @@ async function precomputeChildrenMoves(targets: MovePreviewTarget[]): Promise<vo
   const yieldOk = async (): Promise<boolean> => {
     await new Promise(r => setTimeout(r, 0));
     if (myGen !== childrenBatchGen) return false;
-    if (!layoutQuiet()) { pendingChildTargets = targets; return false; }
+    if (!precomputeAllowed()) { pendingChildTargets = targets; return false; }
     return true;
   };
   const wanted = new Set<string>();
@@ -335,6 +344,7 @@ async function playTargetMove(target: MovePreviewTarget, stillWanted: () => bool
       return false;
     }
     movePreview = null;
+    setComputerThinking(false); // a computer move's choosing is over once its edge starts drawing
     drawn = drawAndCommitStroke(resolved.v1, resolved.v2, resolved.stroke, stillWanted);
   } finally {
     confirmHold = false; // the draw (if any) has taken over the hold
@@ -592,6 +602,7 @@ function humanMayMove(): boolean {
 function turnChanged(): void {
   const gen = ++computerGen;
   computerStuck = false;
+  setComputerThinking(false);
   updateTurnIndicator();
   if (computerToMove()) void runComputerTurn(gen);
 }
@@ -600,18 +611,38 @@ async function runComputerTurn(gen: number): Promise<void> {
   const current = (): boolean => gen === computerGen && computerToMove();
   const timer = new PhaseTimer();
   const moveNo = state.moveCount + 1;
+  // COMPUTER_SETTLE_MS of quiet: the clock restarts whenever a collapse is running (so the layout
+  // gets its full smoothing time after the last collapse, not just after the move), and never
+  // runs out over a hand stroke in progress or another automatic move.
   const settleStart = performance.now();
-  await settle(COMPUTER_SETTLE_MS);
-  timer.add('settle (fixed)', performance.now() - settleStart);
-  // A long collapse chain can outlast the settle; and never start over a hand stroke in progress
-  // or another automatic move.
-  const waitStart = performance.now();
-  while (collapseActive() || input.isDrawing() || confirmHold || edgeDraw) {
+  let quietSince = settleStart;
+  for (;;) {
     if (!current()) return;
+    if (collapseActive() || input.isDrawing() || confirmHold || edgeDraw) quietSince = performance.now();
+    else if (performance.now() - quietSince >= COMPUTER_SETTLE_MS) break;
     await settle(100);
   }
-  timer.add('wait (collapses etc.)', performance.now() - waitStart);
-  if (!current()) return;
+  timer.add('settle (quiet ≥ 2 s)', performance.now() - settleStart,
+    quietSince > settleStart ? `busy until +${(quietSince - settleStart).toFixed(0)} ms` : '');
+  try {
+    setComputerThinking(true);
+    await paintFrame(); // the note must paint before the engine work below blocks the thread
+    if (current()) await chooseAndPlay(gen, timer, moveNo);
+  } finally {
+    if (gen === computerGen) setComputerThinking(false);
+  }
+}
+
+/** Resolves once a frame has painted (double rAF), or after 100 ms where frames don't run. */
+function paintFrame(): Promise<void> {
+  return new Promise(res => {
+    const t = setTimeout(res, 100);
+    requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); res(); }));
+  });
+}
+
+async function chooseAndPlay(gen: number, timer: PhaseTimer, moveNo: number): Promise<void> {
+  const current = (): boolean => gen === computerGen && computerToMove();
   const children = await timed(timer, 'children (engine)', () => childrenWithMoves(liveAnalysisText(state)),
     cs => cs ? `${cs.length} children, ${cs.filter(c => c.nimber === UNKNOWN_VALUE).length} unvalued` : 'none');
   const valuation: ValuationStats = { valued: 0, tooBig: 0, ms: 0 };

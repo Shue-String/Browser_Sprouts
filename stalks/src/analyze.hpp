@@ -28,6 +28,12 @@ std::string canonFullOnly(const std::string& enc);
 // {"ok":false,"reason":"too-large","canon":...,"maxLives2":...}.
 std::string analyzeJson(const std::string& enc);
 
+// analyzeJson for a caller that only wants the value when it's automatic (the computer player):
+// same size gate and same ok result, but a declined position returns just
+// {"ok":false,"reason":"needs-calculation"|"too-large","canon":...,"maxLives2":...}, without the
+// quick-canon rep and unvalued children analyzeJson computes for the Position Browser.
+std::string analyzeIfAutoJson(const std::string& enc);
+
 // On-demand full (exact) game-tree analysis, invoked by the "Calculate Game Tree" button. Same
 // JSON shape as analyzeJson's ok result, but the size gate is raised to 16 lives (lives2 <= 32);
 // beyond that it still returns "too-large". Reuses the persistent exact graph, so subtrees already

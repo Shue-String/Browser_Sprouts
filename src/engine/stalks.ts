@@ -238,18 +238,28 @@ export function canonicalizeTrackedProvenanceSync(enc: string): TrackedProvenanc
 
 /** Analyze an encoding. Never rejects — engine/parse problems come back as an `ok:false` result. */
 export async function analyze(enc: string): Promise<AnalysisResult> {
+  return runAnalysis(mod => mod.analyze(enc));
+}
+
+/**
+ * analyze() for a caller that only wants the value when the engine computes it automatically (the
+ * computer player): a position over the size gate comes back declined with just its reason, canon
+ * and maxLives2 — no quickCanon or children, which analyze() would enumerate (canonicalizing every
+ * grandchild) for the Position Browser. Never rejects.
+ */
+export async function analyzeIfAuto(enc: string): Promise<AnalysisResult> {
+  return runAnalysis(mod => mod.analyzeIfAuto(enc));
+}
+
+async function runAnalysis(call: (mod: StalksModule) => string): Promise<AnalysisResult> {
   let mod: StalksModule;
   try {
     mod = await getModule();
   } catch {
-    return {
-      ok: false,
-      reason: 'engine-unavailable',
-      message: 'Stalks engine not built yet — run stalks\\build_wasm.bat.',
-    };
+    return unavailable();
   }
   try {
-    return JSON.parse(mod.analyze(enc)) as AnalysisResult;
+    return JSON.parse(call(mod)) as AnalysisResult;
   } catch (e) {
     return { ok: false, reason: 'parse-error', message: e instanceof Error ? e.message : String(e) };
   }

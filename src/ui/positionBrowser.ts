@@ -434,10 +434,35 @@ function canonFieldRedundant(): boolean {
   return document.getElementById(PB_PANEL_ID)?.classList.contains('wide') ?? false;
 }
 
-/** Clear the notification area (called at the start of every render). */
+/** Clear the notification area (called at the start of every render). The computer-thinking
+ *  note survives it: it tracks the computer's turn, not the browsed position, and the live
+ *  position's render lands just after the turn starts. */
 function clearNotify(): void {
   notifyMessages.innerHTML = '';
   calculatingEl.classList.remove('visible');
+  syncComputerThinking();
+}
+
+let computerThinking = false;
+
+/** Show or hide "Computer is thinking…" at the top of the notification area (main.ts, for the
+ *  stretch of the computer's turn between settling and drawing its move). */
+export function setComputerThinking(on: boolean): void {
+  computerThinking = on;
+  syncComputerThinking();
+}
+
+function syncComputerThinking(): void {
+  if (!notifyMessages) return; // panel not wired yet
+  const existing = notifyMessages.querySelector('.pb-thinking');
+  if (computerThinking && !existing) {
+    const el = document.createElement('div');
+    el.className = 'pb-note pb-thinking';
+    el.textContent = 'Computer is thinking…';
+    notifyMessages.prepend(el);
+  } else if (!computerThinking && existing) {
+    existing.remove();
+  }
 }
 
 /** Post a transient note/error into the notification area instead of inline in the body. */
