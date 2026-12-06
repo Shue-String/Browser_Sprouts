@@ -11,7 +11,7 @@ import { synthesizeMove, appliedMoveMatches, computeRecreateHints, strokeReprodu
 import type { RecreateHints } from './model/recreate';
 import { strokeCrossesEdges, candidateStrokes, candidateStrokeStream } from './model/strokeSynthesis';
 import { drawOriginVertex } from './model/drawOrigin';
-import { computerMoveOrder } from './model/computerPlayer';
+import { computerMoveOrder, prepareSmart } from './model/computerPlayer';
 import type { ComputerStrength, ValuationStats } from './model/computerPlayer';
 import { allRoutedMoves, rawRouteOf } from './model/moveRouter';
 import { moveLog } from './debug/moveLog';
@@ -344,7 +344,7 @@ async function playTargetMove(target: MovePreviewTarget, stillWanted: () => bool
       return false;
     }
     movePreview = null;
-    setComputerThinking(false); // a computer move's choosing is over once its edge starts drawing
+    setThinking(false); // a computer move's choosing is over once its edge starts drawing
     drawn = drawAndCommitStroke(resolved.v1, resolved.v2, resolved.stroke, stillWanted);
   } finally {
     confirmHold = false; // the draw (if any) has taken over the hold
@@ -580,12 +580,28 @@ function updateTurnIndicator(): void {
 // until one draws. Any turn change (a move, undo/redo, new game, load) restarts the cycle via
 // computerGen, abandoning whatever an earlier turn's run was doing. If nothing draws, the human
 // may draw the computer's move by hand (computerStuck).
+//
+// Thinking (from settling to the edge starting to draw) is limited to COMPUTER_THINK_MS of
+// valuation and winnability search, shown as a clock arc around the board's rim; past it, Smart
+// stops searching and plays the rest unranked (stroke search for the chosen child still runs to
+// the end).
 
 const COMPUTER_SETTLE_MS = 2000;
+const COMPUTER_THINK_MS = 8000;
 let computerMode: 'off' | ComputerStrength = 'off';
 let computerSide: 1 | 2 = 2;
 let computerGen = 0;
 let computerStuck = false;
+/** performance.now() when the computer started thinking this turn; null while it isn't. */
+let computerThinkStart: number | null = null;
+
+/** Show or hide the thinking note and the rim clock together. */
+function setThinking(on: boolean): void {
+  if (on === (computerThinkStart !== null)) return;
+  computerThinkStart = on ? performance.now() : null;
+  setComputerThinking(on);
+  wake();
+}
 
 function computerToMove(): boolean {
   return computerMode !== 'off' && gameStarted && !recreateActive && !isGameOver()
@@ -602,7 +618,7 @@ function humanMayMove(): boolean {
 function turnChanged(): void {
   const gen = ++computerGen;
   computerStuck = false;
-  setComputerThinking(false);
+  setThinking(false);
   updateTurnIndicator();
   if (computerToMove()) void runComputerTurn(gen);
 }
@@ -625,11 +641,11 @@ async function runComputerTurn(gen: number): Promise<void> {
   timer.add('settle (quiet ≥ 2 s)', performance.now() - settleStart,
     quietSince > settleStart ? `busy until +${(quietSince - settleStart).toFixed(0)} ms` : '');
   try {
-    setComputerThinking(true);
+    setThinking(true);
     await paintFrame(); // the note must paint before the engine work below blocks the thread
     if (current()) await chooseAndPlay(gen, timer, moveNo);
   } finally {
-    if (gen === computerGen) setComputerThinking(false);
+    if (gen === computerGen) setThinking(false);
   }
 }
 
@@ -645,16 +661,22 @@ async function chooseAndPlay(gen: number, timer: PhaseTimer, moveNo: number): Pr
   const current = (): boolean => gen === computerGen && computerToMove();
   const children = await timed(timer, 'children (engine)', () => childrenWithMoves(liveAnalysisText(state)),
     cs => cs ? `${cs.length} children, ${cs.filter(c => c.nimber === UNKNOWN_VALUE).length} unvalued` : 'none');
-  const valuation: ValuationStats = { valued: 0, tooBig: 0, ms: 0 };
+  const valuation: ValuationStats = { valued: 0, tooBig: 0, ms: 0, timedOut: false };
+  const deadline = (computerThinkStart ?? performance.now()) + COMPUTER_THINK_MS;
   const finish = (outcome: string): void => {
-    timer.add(`valuation total`, valuation.ms, `${valuation.valued} valued${valuation.tooBig ? `, ${valuation.tooBig} too big` : ''}`);
+    timer.add(`valuation total`, valuation.ms, `${valuation.valued} valued${valuation.tooBig ? `, ${valuation.tooBig} too big` : ''}`
+      + (valuation.timedOut ? `, cut off at ${COMPUTER_THINK_MS / 1000} s` : ''));
+    const w = valuation.win;
+    if (w) timer.add('winnability solver', w.ms, `${w.children} children → ${
+      w.outcome === 'zero' ? 'found a zero' : w.outcome === 'none' ? 'no zero exists' : w.outcome === 'timeout' ? 'out of time' : 'engine error'
+    }; ${w.expanded} expanded / ${w.positions} positions known`);
     showComputerTiming(`Computer move ${moveNo} (${computerMode}) — ${outcome}`, timer);
   };
   if (children) {
     const walk = routedWalk();
     let tried = 0;
     let chooseStart = performance.now();
-    for await (const child of computerMoveOrder(children, computerMode as ComputerStrength, valuation)) {
+    for await (const child of computerMoveOrder(children, computerMode as ComputerStrength, valuation, deadline)) {
       if (!current()) return;
       tried++;
       timer.add(`child ${tried}: ${child.enc}${child.nimber === UNKNOWN_VALUE ? '' : ` (*${child.nimber})`}`, null);
@@ -2225,6 +2247,7 @@ confirmYes.addEventListener('click', () => {
   const spots = Math.max(1, Math.min(20, parseInt(spotCountInput.value, 10) || INITIAL_SPOTS));
   computerMode = computerModeSelect.value as typeof computerMode;
   computerSide = computerSideSelect.value === '1' ? 1 : 2;
+  if (computerMode === 'smart') prepareSmart();
   resetGame(spots); // starts the computer's turn if it moves first
   hidePlayGate();
 });
@@ -3041,6 +3064,12 @@ function frameBody(now: number): void {
     }));
     needsRender = true;
   }
+  // The computer's thinking clock: keep frames coming while it runs (it's drawn from wall time).
+  let thinkingClock: { fraction: number; player: 1 | 2 } | undefined;
+  if (computerThinkStart !== null) {
+    thinkingClock = { fraction: Math.min(1, (now - computerThinkStart) / COMPUTER_THINK_MS), player: computerSide };
+    needsRender = true;
+  }
   let drawingEdge: SpherePoint[] | undefined;
   if (edgeDraw) {
     const t = Math.min(1, edgeDraw.elapsed / edgeDraw.duration);
@@ -3131,7 +3160,7 @@ function frameBody(now: number): void {
     }
     const playerTurn = (state.moveCount % 2 === 0 ? 1 : 2) as 1 | 2;
     const shownPreview = edgeDraw ? null : movePreview; // the drawing edge replaces its own preview
-    renderer.render(state, camera, { ...extras, showMidpoints, showRegions, showVertexIds, showBoundaryArrows, showRegionDiagnostic, showRegionNetwork, vertexLabels, spotLabels: spotLabelsDisplay, popAnimations: activePops, drawingEdge, drawFx: activeDrawFx, gameOver: isGameOver(), playerTurn, checkFailed: recreateCheckFailed, recreateHints: manualHints ?? undefined, candidatePreviewStrokes: candidatePreviewList ?? shownPreview?.failCandidates ?? undefined, subregionHighlight: subregionOverlay?.highlight, voronoi: subregionOverlay?.voronoi, proposedArc: proposedArc ?? undefined, movePreviewArc: shownPreview?.found?.stroke, movePreviewRawArc: showRawMovePlan && shownPreview?.found ? rawRouteOf(shownPreview.found.stroke) : undefined, movePreviewFailRing: shownPreview?.failRing ?? undefined, hoverHighlight: hoverCharInfo ?? undefined, enclosureSideColors: showEnclosureSides ? lastEnclosureSideColors : undefined, enclosureCoverage: showEnclosureSides ? lastEnclosureCoverage : undefined, vertexIdLabels: canvasVertexLabels });
+    renderer.render(state, camera, { ...extras, showMidpoints, showRegions, showVertexIds, showBoundaryArrows, showRegionDiagnostic, showRegionNetwork, vertexLabels, spotLabels: spotLabelsDisplay, popAnimations: activePops, drawingEdge, drawFx: activeDrawFx, thinkingClock, gameOver: isGameOver(), playerTurn, checkFailed: recreateCheckFailed, recreateHints: manualHints ?? undefined, candidatePreviewStrokes: candidatePreviewList ?? shownPreview?.failCandidates ?? undefined, subregionHighlight: subregionOverlay?.highlight, voronoi: subregionOverlay?.voronoi, proposedArc: proposedArc ?? undefined, movePreviewArc: shownPreview?.found?.stroke, movePreviewRawArc: showRawMovePlan && shownPreview?.found ? rawRouteOf(shownPreview.found.stroke) : undefined, movePreviewFailRing: shownPreview?.failRing ?? undefined, hoverHighlight: hoverCharInfo ?? undefined, enclosureSideColors: showEnclosureSides ? lastEnclosureSideColors : undefined, enclosureCoverage: showEnclosureSides ? lastEnclosureCoverage : undefined, vertexIdLabels: canvasVertexLabels });
   }
 
   if (needsRender) {

@@ -1,6 +1,7 @@
 #pragma once
 #include "position.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -123,6 +124,23 @@ public:
     // Optional progress hook, called each time a search finishes.
     std::function<void(const Stats&)> onProgress;
 
+    // A wall-clock limit for the searches that follow: once it passes, a search stops as though its
+    // expansion budget had run out and answers Pending. Everything learned stays on the nodes, so
+    // the next call resumes (the rounds' allowances start over; their results do not). An expansion
+    // already under way finishes first. No limit unless set.
+    using Clock = std::chrono::steady_clock;
+    void setDeadline(Clock::time_point t) { deadline_ = t; }
+
+    // Choosing a move: which of `children` (positions in any canon form -- e.g. a live position's
+    // play-children) has value 0, if any? The children are searched in budgeted rounds exactly as a
+    // node's own children are. startChoice once per list (it replaces any earlier list), then
+    // continueChoice -- under a deadline, to keep each call short -- until it is not Pending. Zero
+    // sets `zeroIndex` to that child's index in `children`; NoZero means every child is non-zero.
+    // Independent of solve(); the same solver can choose many times, its knowledge accumulating.
+    enum class Choice { Zero, NoZero, Pending };
+    void startChoice(const std::vector<Position>& children);
+    Choice continueChoice(int& zeroIndex);
+
 private:
     enum class Tri { No, Yes, Pending };  // Pending: the budget ran out before an answer
     using Budget = long long;             // new expansions a call may still spend
@@ -134,6 +152,7 @@ private:
     Tri search(WinNode* n, int k, Budget& b);    // the search behind decide, no memo check
     Tri childIs(const WinEdge& e, int k, Budget& b);  // is the child's value exactly k?
     Tri exact(WinNode* n, Budget& b);            // pin n's nimber: decide(n, 0), decide(n, 1), ...
+    bool outOfTime();                            // the deadline has passed (latched per call)
     std::vector<const WinNode*> certificate() const;
 
     WinSeed seed_;
@@ -143,6 +162,9 @@ private:
     WinEdge root_;
     bool solved_ = false;
     Stats stats_;
+    Clock::time_point deadline_ = Clock::time_point::max();
+    bool timedOut_ = false;
+    WinNode* choice_ = nullptr;  // startChoice's synthetic parent: its kids are the given children
 };
 
 // A loaded win file: each stored minimal position's value, checked against its stored evidence

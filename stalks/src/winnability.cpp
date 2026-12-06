@@ -107,7 +107,7 @@ WinEdge WinSolver::resolveRaw(const Position& raw) {
 bool WinSolver::expand(WinNode* n, Budget& b) {
     if (n->expanded)
         return true;
-    if (b <= 0)
+    if (b <= 0 || outOfTime())
         return false;
     --b;
     ++stats_.expanded;
@@ -279,8 +279,8 @@ WinSolver::Tri WinSolver::search(WinNode* n, int k, Budget& b) {
     for (Budget allowance = kFirstAllowance; !open.empty(); allowance *= 2) {
         std::vector<std::size_t> still;
         for (std::size_t at : open) {
-            if (b <= 0)
-                return Tri::Pending;  // our own budget is spent; the caller will come back
+            if (b <= 0 || outOfTime())
+                return Tri::Pending;  // our own budget (or time) is spent; the caller will come back
             Budget give = std::min(allowance, b);
             const Budget before = give;
             const Tri t = attempt(n->kids[at], give);
@@ -300,6 +300,38 @@ WinSolver::Tri WinSolver::search(WinNode* n, int k, Budget& b) {
         throw std::runtime_error("winnability: seed contradicts the search at " + n->enc);
     n->nimber = k;
     return answered(Tri::Yes);
+}
+
+bool WinSolver::outOfTime() {
+    if (!timedOut_ && deadline_ != Clock::time_point::max() && Clock::now() >= deadline_)
+        timedOut_ = true;
+    return timedOut_;
+}
+
+// The children hang off a synthetic node that is never indexed (no encoding, so no lookup can
+// reach it): searching it for value 0 is exactly the search for a zero child, and its zeroChild
+// is that child's index in the given list, since its kids are kept in the given order.
+void WinSolver::startChoice(const std::vector<Position>& children) {
+    nodes_.push_back(WinNode{});
+    choice_ = &nodes_.back();
+    choice_->id = nodes_.size() - 1;
+    for (const Position& c : children)
+        choice_->kids.push_back(resolveRaw(c));
+    choice_->expanded = true;
+}
+
+WinSolver::Choice WinSolver::continueChoice(int& zeroIndex) {
+    if (!choice_)
+        throw std::runtime_error("winnability: continueChoice() before startChoice()");
+    timedOut_ = false;
+    Budget unlimited = kUnlimited;
+    const Tri t = decide(choice_, 0, unlimited);
+    if (t == Tri::Pending)
+        return Choice::Pending;
+    if (t == Tri::Yes)
+        return Choice::NoZero;  // the synthetic parent's nimber is 0: no child is
+    zeroIndex = choice_->zeroChild;
+    return Choice::Zero;
 }
 
 WinSolver::Verdict WinSolver::solve(const Position& start) {

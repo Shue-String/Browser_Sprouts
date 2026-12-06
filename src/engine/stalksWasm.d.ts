@@ -54,6 +54,13 @@ export interface StalksModule {
    * {"ok":true,"enc":"<rep>","offset":0|1} or a parse/engine error.
    */
   quickCanonOf(enc: string): string;
+  /** Load known quick-canon nimbers ("<enc> <nimber>" lines) into the winnability solver; returns the
+   *  entry count (see winLoadSeed in wasm_api.cpp). */
+  winLoadSeed(text: string): number;
+  /** Begin a winnability move choice over newline-separated child encodings; JSON {ok,...}. */
+  winChooseStart(childEncs: string): string;
+  /** Search the current choice for up to `ms` ms; JSON {ok,state,child,positions,expanded}. */
+  winChooseStep(ms: number): string;
 }
 
 /** Async factory: instantiates the WASM and resolves to the module. */

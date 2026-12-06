@@ -196,6 +196,11 @@ export function getQuickMeta(repEnc: string): LightMeta | undefined {
   return seedEntries(quickSeed)[repEnc];
 }
 
+/** The whole quick-canon seed (empty until it has been fetched; asking starts the fetch). */
+export function quickSeedEntries(): Record<string, LightMeta> {
+  return seedEntries(quickSeed);
+}
+
 export function getParents(canon: string): string[] {
   return parents[canon] ?? [];
 }

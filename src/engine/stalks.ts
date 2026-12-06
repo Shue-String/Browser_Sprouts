@@ -5,6 +5,8 @@
  * the app keeps working.
  */
 import type { StalksModule } from './stalksWasm.js';
+import WinWorker from './winWorker.ts?worker&inline';
+import type { WinRequest, WinReply } from './winWorker';
 
 // --- Result shapes: a typed mirror of analyze.cpp's JSON ------------------------------------
 
@@ -290,6 +292,85 @@ export async function quickCanonOf(enc: string): Promise<QuickCanonOfResult> {
   } catch (e) {
     return { ok: false, reason: 'parse-error', message: e instanceof Error ? e.message : String(e) };
   }
+}
+
+// --- Winnability solver (the computer player's move choice) ----------------------------------
+//
+// The solver runs in a Web Worker with its own engine instance (winWorker.ts): one choice is one
+// uninterrupted search of up to the caller's time limit, which is what the solver's budgeted rounds
+// need, and the page stays responsive meanwhile. The worker is started on first use, and keeps
+// what it learns between choices.
+
+/** One choice's answer: `child` indexes the list given to winChoose (state 'zero'). */
+export interface WinStep {
+  state: 'zero' | 'none' | 'pending';
+  child: number;
+  positions: number;   // positions the solver has seen (cumulative across choices)
+  expanded: number;    // positions whose moves it has enumerated (cumulative)
+}
+
+let winWorker: Worker | null = null;
+let winSeedText: string | null = null;          // re-sent to a replacement worker
+let winNextId = 0;
+const winPending = new Map<number, (r: WinReply) => void>();
+let winBusy = 0;                                 // choices in flight
+
+function worker(): Worker {
+  if (winWorker) return winWorker;
+  const w = new WinWorker();
+  w.onmessage = (ev: MessageEvent<WinReply>) => {
+    const done = winPending.get(ev.data.id);
+    winPending.delete(ev.data.id);
+    done?.(ev.data);
+  };
+  w.onerror = () => dropWorker();
+  winWorker = w;
+  if (winSeedText !== null) w.postMessage({ id: winNextId++, kind: 'seed', text: winSeedText } satisfies WinRequest);
+  return w;
+}
+
+/** Terminate the worker (its knowledge goes with it); anything waiting on it resolves as failed. */
+function dropWorker(): void {
+  winWorker?.terminate();
+  winWorker = null;
+  winBusy = 0;
+  for (const [id, done] of winPending) done({ id, ok: false, message: 'worker stopped' });
+  winPending.clear();
+}
+
+function request(req: WinRequest): Promise<WinReply> {
+  return new Promise(resolve => {
+    winPending.set(req.id, resolve);
+    worker().postMessage(req);
+  });
+}
+
+/** Start the solver's worker ahead of its first choice (instantiating its engine takes a moment). */
+export function winWarmUp(): void {
+  worker();
+}
+
+/** Give the solver known quick-canon nimbers (keyed by quick-canon representative). The worker
+ *  restarts its solver on a new seed. */
+export function winSeed(entries: Iterable<[string, number]>): void {
+  const lines: string[] = [];
+  for (const [enc, nimber] of entries) lines.push(`${enc} ${nimber}`);
+  winSeedText = lines.join('\n');
+  if (winWorker) void request({ id: winNextId++, kind: 'seed', text: winSeedText });
+}
+
+/**
+ * Search `encs` (any canon form) for a child of value 0, for up to `ms` ms (an expansion under way
+ * finishes first). Null on an engine error. A choice still running from an abandoned turn would
+ * hold the worker until its own time ran out, so starting a new one stops that worker instead.
+ */
+export async function winChoose(encs: string[], ms: number): Promise<WinStep | null> {
+  if (winBusy > 0) dropWorker();
+  winBusy++;
+  const r = await request({ id: winNextId++, kind: 'choose', encs, ms });
+  winBusy = Math.max(0, winBusy - 1);
+  if (!r.ok || r.state === undefined) return null;
+  return { state: r.state, child: r.child ?? -1, positions: r.positions ?? 0, expanded: r.expanded ?? 0 };
 }
 
 /** Engine-unavailable error, shared by the on-demand entry points. */

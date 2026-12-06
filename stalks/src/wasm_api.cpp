@@ -8,12 +8,18 @@
 #include "moves.hpp"      // enclosureChildTracked / joinChildTracked, Enclosure/Join
 #include "tokens.hpp"     // EncodingError
 #include "position.hpp"   // Position, CompSrc
+#include "winnability.hpp" // WinSolver (the computer player's move choice)
 
 #include <emscripten/bind.h>
 
 #include <cctype>
+#include <cstdlib>
+#include <chrono>
+#include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -297,6 +303,114 @@ std::string quickCanonOf(std::string enc) {
     }
 }
 
+// --- Winnability solver, for the computer player -------------------------------------------
+//
+// One solver lives across calls, so what it learns about positions (values are intrinsic to a
+// position, whatever game it came up in) carries from turn to turn. It is dropped and started over
+// once it grows past kWinSolverCap positions + cached raw children, to stay well inside the fixed
+// 256 MB heap (build_wasm.bat), and after any engine error.
+
+constexpr std::size_t kWinSolverCap = 150000;
+
+std::unordered_map<std::string, int>& winSeedValues() {
+    static std::unordered_map<std::string, int> m;
+    return m;
+}
+
+std::unique_ptr<stalks::WinSolver>& winSolver() {
+    static std::unique_ptr<stalks::WinSolver> s;
+    return s;
+}
+
+void freshWinSolver() {
+    winSolver() = std::make_unique<stalks::WinSolver>(
+        [](const std::string& enc, stalks::WinSeedValue& out) {
+            const auto& m = winSeedValues();
+            const auto it = m.find(enc);
+            if (it == m.end())
+                return false;
+            out.nimber = it->second;
+            return true;
+        });
+}
+
+// Known quick-canon nimbers for the solver to start from: lines of "<encoding> <nimber>" (the
+// browser's master_meta_quick seed, keyed by quick-canon representative). Replaces any earlier
+// seed and starts a fresh solver. Returns the entry count.
+int winLoadSeed(std::string text) {
+    auto& m = winSeedValues();
+    m.clear();
+    std::size_t i = 0;
+    while (i < text.size()) {
+        std::size_t eol = text.find('\n', i);
+        if (eol == std::string::npos)
+            eol = text.size();
+        const std::size_t sp = text.rfind(' ', eol);
+        if (sp != std::string::npos && sp > i)
+            m[text.substr(i, sp - i)] = std::atoi(text.c_str() + sp + 1);
+        i = eol + 1;
+    }
+    freshWinSolver();
+    return static_cast<int>(m.size());
+}
+
+// Begin a move choice over the given children ('\n'-separated encodings, any canon form):
+// see WinSolver::startChoice. {"ok":true} or {"ok":false,"reason":...,"message":...}.
+std::string winChooseStart(std::string childEncs) {
+    try {
+        auto& s = winSolver();
+        if (!s || s->nodes().size() + s->stats().canonMisses > kWinSolverCap)
+            freshWinSolver();
+        std::vector<stalks::Position> kids;
+        std::size_t i = 0;
+        while (i <= childEncs.size()) {
+            std::size_t eol = childEncs.find('\n', i);
+            if (eol == std::string::npos)
+                eol = childEncs.size();
+            if (eol > i)
+                kids.push_back(stalks::parsePosition(childEncs.substr(i, eol - i)));
+            i = eol + 1;
+        }
+        s->startChoice(kids);
+        return "{\"ok\":true}";
+    } catch (const std::bad_alloc&) {
+        winSolver().reset();
+        return jsonError("out-of-memory", "winnability solver ran out of memory");
+    } catch (const std::exception& e) {
+        winSolver().reset();
+        return jsonError("engine-error", e.what());
+    }
+}
+
+// Search the current choice for up to `ms` milliseconds (an expansion under way finishes first).
+// {"ok":true,"state":"zero"|"none"|"pending","child":<index, for zero>,"positions":..,
+//  "expanded":..} or {"ok":false,...}.
+std::string winChooseStep(double ms) {
+    try {
+        auto& s = winSolver();
+        if (!s)
+            return jsonError("no-choice", "winChooseStart was not called (or failed)");
+        s->setDeadline(stalks::WinSolver::Clock::now() +
+                       std::chrono::microseconds(static_cast<long long>(ms * 1000)));
+        int zero = -1;
+        const stalks::WinSolver::Choice c = s->continueChoice(zero);
+        std::string o = "{\"ok\":true,\"state\":\"";
+        o += c == stalks::WinSolver::Choice::Zero ? "zero"
+             : c == stalks::WinSolver::Choice::NoZero ? "none" : "pending";
+        o += "\",\"child\":" + std::to_string(zero);
+        o += ",\"positions\":" + std::to_string(s->stats().nodes);
+        o += ",\"expanded\":" + std::to_string(s->stats().expanded);
+        o += '}';
+        return o;
+    } catch (const std::bad_alloc&) {
+        winSolver().reset();
+        return jsonError("out-of-memory", "winnability solver ran out of memory");
+    } catch (const std::exception& e) {
+        winSolver().reset();
+        return jsonError("engine-error", e.what());
+    }
+}
+
 }  // namespace
 
 EMSCRIPTEN_BINDINGS(stalks_module) {
@@ -309,4 +423,7 @@ EMSCRIPTEN_BINDINGS(stalks_module) {
     emscripten::function("applyMoveTracked", &applyMoveTracked);
     emscripten::function("canonicalizeTrackedProvenance", &canonicalizeTrackedProvenance);
     emscripten::function("quickCanonOf", &quickCanonOf);
+    emscripten::function("winLoadSeed", &winLoadSeed);
+    emscripten::function("winChooseStart", &winChooseStart);
+    emscripten::function("winChooseStep", &winChooseStep);
 }

@@ -27,7 +27,8 @@ emcc ^
   -sENVIRONMENT=web ^
   -I src ^
   src/boundary.cpp src/position.cpp src/encoding.cpp src/labeled.cpp src/moves.cpp ^
-  src/canon.cpp src/collections.cpp src/graph.cpp src/analyze.cpp src/wasm_api.cpp ^
+  src/canon.cpp src/collections.cpp src/graph.cpp src/analyze.cpp src/packed_io.cpp ^
+  src/winnability.cpp src/wasm_api.cpp ^
   -o ..\src\engine\stalksWasm.js
 
 if errorlevel 1 (

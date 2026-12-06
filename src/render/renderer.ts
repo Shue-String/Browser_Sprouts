@@ -102,6 +102,9 @@ export interface RenderOptions {
   /** Small red bursts at a drawn move's ends: 'pop' at the source as the draw starts, 'unpop'
    *  (lines in, ring collapsing) at the destination once it lands; age is 0→1. */
   drawFx?: { pos: SpherePoint; age: number; kind: 'pop' | 'unpop' }[];
+  /** The computer's thinking clock: an arc along the board's rim, clockwise from the top, covering
+   *  `fraction` (0→1) of it, in the computer player's color. */
+  thinkingClock?: { fraction: number; player: 1 | 2 };
   /** Whose turn it is — tints the outer ring in lambert mode. */
   playerTurn?: 1 | 2;
   /** A Recreate replay halted on a Move Check mismatch — overrides the ring to dark maroon. */
@@ -394,18 +397,8 @@ export class Renderer {
     if (isLambert) {
       ctx.arc(this.cx, this.cy, this.diskRadius, 0, Math.PI * 2);
     } else {
-      // Squircle boundary: sample the sphere's north-pole limit from all directions.
-      // Approaching z=1 from angle θ: x=cos(θ)·√(2ε), y=sin(θ)·√(2ε), z=1-ε
-      // This maps through Lambert → unit disk boundary → Shirley-Chiu → squircle corners.
-      const N   = 120;
-      const eps = 1e-6;
-      const rxy = Math.sqrt(2 * eps);
-      for (let i = 0; i <= N; i++) {
-        const theta = (2 * Math.PI * i) / N;
-        const sp = { x: Math.cos(theta) * rxy, y: Math.sin(theta) * rxy, z: 1 - eps };
-        const { px, py } = projectRect(sp, this.canvas.width, this.canvas.height);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
+      const rim = this.squircleRim();
+      rim.forEach((p, i) => i === 0 ? ctx.moveTo(p.px, p.py) : ctx.lineTo(p.px, p.py));
       ctx.closePath();
     }
     ctx.stroke();
@@ -830,6 +823,73 @@ export class Renderer {
       for (const fx of opts.drawFx) this.renderDrawFx(this.toCanvas(fx.pos, camera), fx.age, fx.kind === 'unpop');
     }
 
+    if (opts.thinkingClock) this.renderThinkingClock(opts.thinkingClock.fraction, opts.thinkingClock.player);
+  }
+
+  /**
+   * The rect projection's squircle rim, sampled from the sphere's north-pole limit in every
+   * direction: approaching z=1 from angle θ, x=cos(θ)·√(2ε), y=sin(θ)·√(2ε), z=1-ε, which maps
+   * through Lambert → unit disk boundary → Shirley-Chiu → the squircle. Open (no repeated point).
+   */
+  private squircleRim(): CanvasPoint[] {
+    const N   = 120;
+    const eps = 1e-6;
+    const rxy = Math.sqrt(2 * eps);
+    const out: CanvasPoint[] = [];
+    for (let i = 0; i < N; i++) {
+      const theta = (2 * Math.PI * i) / N;
+      out.push(projectRect({ x: Math.cos(theta) * rxy, y: Math.sin(theta) * rxy, z: 1 - eps }, this.canvas.width, this.canvas.height));
+    }
+    return out;
+  }
+
+  /** The computer's thinking clock (RenderOptions.thinkingClock): a thin arc along the rim. */
+  private renderThinkingClock(fraction: number, player: 1 | 2): void {
+    if (fraction <= 0) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = player === 2 ? 'rgba(200, 60, 60, 0.85)' : 'rgba(40, 120, 200, 0.85)';
+    ctx.lineWidth   = 3;
+    ctx.lineCap     = 'round';
+    ctx.beginPath();
+    const top = -Math.PI / 2;
+    if (this.projection === 'lambert') {
+      ctx.arc(this.cx, this.cy, this.diskRadius, top, top + 2 * Math.PI * Math.min(1, fraction));
+    } else {
+      // Walk the rim polyline clockwise on screen from the point nearest top-center, by length.
+      // This rim is the canvas border itself, so pull it in to keep the whole line on screen.
+      const inset = ctx.lineWidth;
+      const W = this.canvas.width, H = this.canvas.height;
+      let rim = this.squircleRim().map(p => ({
+        px: Math.min(W - inset, Math.max(inset, p.px)),
+        py: Math.min(H - inset, Math.max(inset, p.py)),
+      }));
+      let area = 0; // shoelace on screen coords (y down): positive = clockwise as seen
+      for (let i = 0; i < rim.length; i++) {
+        const a = rim[i], b = rim[(i + 1) % rim.length];
+        area += a.px * b.py - b.px * a.py;
+      }
+      if (area < 0) rim = rim.reverse();
+      const cxTop = this.canvas.width / 2;
+      let start = 0;
+      for (let i = 1; i < rim.length; i++) {
+        if (Math.hypot(rim[i].px - cxTop, rim[i].py) < Math.hypot(rim[start].px - cxTop, rim[start].py)) start = i;
+      }
+      rim = [...rim.slice(start), ...rim.slice(0, start), rim[start]];
+      let total = 0;
+      for (let i = 1; i < rim.length; i++) total += Math.hypot(rim[i].px - rim[i - 1].px, rim[i].py - rim[i - 1].py);
+      let left = total * Math.min(1, fraction);
+      ctx.moveTo(rim[0].px, rim[0].py);
+      for (let i = 1; i < rim.length && left > 0; i++) {
+        const a = rim[i - 1], b = rim[i];
+        const seg = Math.hypot(b.px - a.px, b.py - a.py);
+        const t = seg > left ? left / seg : 1;
+        ctx.lineTo(a.px + (b.px - a.px) * t, a.py + (b.py - a.py) * t);
+        left -= seg;
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   private renderRecreateHints(state: GameState, camera: RotationMatrix, hints: RecreateHints): void {

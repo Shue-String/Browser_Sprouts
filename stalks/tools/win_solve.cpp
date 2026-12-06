@@ -9,11 +9,16 @@
 //                     evidence (smaller and faster, but the file then leans on the seed)
 //   --verify          check every value this run established against an exact GameGraph built
 //                     in-process (slow beyond 5-6 spots; a testing aid)
+//   --children        list the position's distinct children instead of solving: one line each,
+//                     the raw child encoding, a tab, then its quick-canon form (offset as *k);
+//                     deduped by quick-canon form, ready to pass back to win_solve one by one
 //
 // A seed's values are true whatever registry it was built under; a stale seed just hits less.
 
+#include "collections.hpp"
 #include "encoding.hpp"
 #include "graph.hpp"
+#include "moves.hpp"
 #include "savefile.hpp"
 #include "winnability.hpp"
 
@@ -22,6 +27,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -43,7 +49,7 @@ int main(int argc, char** argv) {
     try {
         std::string target, outPath;
         std::vector<std::string> seedPaths;
-        bool seedLeaves = false, verify = false;
+        bool seedLeaves = false, verify = false, listChildren = false;
         for (int i = 1; i < argc; ++i) {
             const std::string a = argv[i];
             if (a == "--seed" && i + 1 < argc)
@@ -54,6 +60,8 @@ int main(int argc, char** argv) {
                 seedLeaves = true;
             else if (a == "--verify")
                 verify = true;
+            else if (a == "--children")
+                listChildren = true;
             else if (target.empty() && a.rfind("--", 0) != 0)
                 target = a;
             else
@@ -61,12 +69,24 @@ int main(int argc, char** argv) {
         }
         if (target.empty()) {
             std::cerr << "usage: win_solve <spots | encoding> [--seed <file>]... [--out <file>]"
-                         " [--seed-leaves] [--verify]\n";
+                         " [--seed-leaves] [--verify] [--children]\n";
             return 2;
         }
         const bool isSpots = target.find_first_not_of("0123456789") == std::string::npos &&
                              std::atoi(target.c_str()) >= 1 && target.size() <= 2;
         const std::string startEnc = isSpots ? startEncoding(std::atoi(target.c_str())) : target;
+
+        if (listChildren) {
+            std::set<std::string> seen;
+            forEachMove(parsePosition(startEnc).decompressed(), [&](Position&& raw, const MoveTag&) {
+                const QuickCanonResult q = quickCanon(raw);
+                const std::string quick =
+                    serialize(q.rep) + (q.offset ? "*" + std::to_string(q.offset) : "");
+                if (seen.insert(quick).second)
+                    std::cout << serialize(raw) << "\t" << quick << "\n";
+            });
+            return 0;
+        }
 
         std::vector<std::shared_ptr<SolvedDB>> nimberSeeds;
         std::vector<std::shared_ptr<WinDB>> winSeeds;
